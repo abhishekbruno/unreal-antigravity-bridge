@@ -1,0 +1,42 @@
+---
+name: unreal-mcp
+description: Automatically locate and launch Windows Unreal Editor for project or environment creation requests, then inspect and modify the project through loopback Unreal MCP. Use for creating or editing levels, actors, Blueprints, widgets, assets, materials, Niagara, Sequencer, animation, gameplay systems, or running editor tests; not for unrelated conceptual questions.
+---
+
+# Unreal MCP for Google Antigravity (Windows 10/11)
+
+This skill guides Google Antigravity when working with Epic's `ModelContextProtocol` and `AllToolsets` Unreal Engine 5.8+ plugins over loopback HTTP on Windows 10 and Windows 11. Local Antigravity clients (App, IDE, and `agy` CLI) connect to `http://127.0.0.1:8000/mcp` via `mcp_config.json`.
+
+## Resource-aware execution
+
+Before launch and during substantial scene construction, follow [resource management](references/resource-management.md). Low free physical RAM alone is not a blocker: inspect commit headroom, adapt batch size, save progress, and continue while the editor is healthy.
+
+## Automatic startup for creation requests
+
+When the user asks to create an Unreal project, game, level, or environment, treat opening the required editor as part of the request. Do not stop merely because Unreal is closed or MCP is disconnected. Follow [automatic startup](references/automatic-startup.md) to discover the Windows engine, resolve or create the project, launch it, and establish a live loopback connection before authoring content.
+
+## Start by establishing reality
+
+1. Confirm `unreal-mcp` is connected on `127.0.0.1`. If missing, perform [automatic startup](references/automatic-startup.md) first; use [setup](references/setup.md) for remaining Antigravity configuration. Never pretend tools ran.
+2. Discover available toolsets. Versions differ: recent servers may expose `list_toolsets`, `describe_toolsets`, `describe_tools`, and `call_tool`; prior builds expose `describe_toolset` instead. Inspect live schemas rather than assuming tool or parameter names.
+3. Verify project identity before mutations using `WindowsPlatformAdapter` and `UnrealSession` so the open `UnrealEditor.exe` PID, port owner, and `.uproject` match the intended project.
+4. Perform one read-only tool call to validate the editor is live (e.g., listing actors or logs).
+
+## Automatic saving and recovery
+
+Save task-owned assets and levels after creation and each coherent build stage without waiting for a manual save request. Verify package dirty state and disk persistence. For an untitled active level, use Save Current Level As to preserve it under a unique `/Game/Recovery/` name before switching maps. Do not discard it or disable `EditorStateGuard`. Preserve all unrelated packages and avoid blanket Save All. After a successful build, reload the map, verify expected actors and assets, and set the project startup map when appropriate. Use `AutoSaveManager`, `EditorStateGuard`, and `LevelTransaction` with real project paths and task-owned package lists.
+
+## Create and edit
+
+- Inspect before changing. Use dynamic toolset discovery and inspect discovered JSON schemas before calling tools.
+- Treat tool outputs as authority: never claim a Blueprint compiled, a mesh imported, or a level saved unless the live call succeeded.
+- Issue sequential calls rather than overlapping mutations against the same editor state; Unreal tool calls execute on the game thread.
+- Use standard Unreal naming and `/Game/...` folders (`BP_`, `WBP_`, `M_`, `MI_`, `SM_`).
+- For bulk or risky changes, make a Git commit or backup first. Ask before deleting or replacing significant existing content.
+- Distinguish clearly between mocked/local unit tests and live Unreal Editor verification.
+
+## Setup, operations, and level transitions
+
+- See [setup](references/setup.md) for Windows Antigravity plugin and per-project MCP setup.
+- See [operations](references/operations.md) for recovery, toolset discovery, multi-editor ports, and loopback security.
+- Use `EditorStateGuard` and `LevelTransaction` with `UnrealSession` when switching maps: duplicate/create -> save exact task-owned package -> verify clean -> guarded load -> verify active level -> reconcile actors -> save exact packages -> verify. Never call `save_assets` with an empty array, and never discard dirty startup maps.

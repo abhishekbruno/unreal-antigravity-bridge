@@ -1,0 +1,22 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "unreal-antigravity-bridge",
+  "displayName": "Unreal Engine Bridge",
+  "version": "0.1.0",
+  "description": "Windows-exclusive Unreal Engine 5 native MCP bridge, project intelligence, Blueprint authoring, safe level transactions, and PIE automation plugin for Google Antigravity.",
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "keywords": [
+    "unreal-engine",
+    "ue5",
+    "mcp",
+    "windows",
+    "blueprint",
+    "playtest"
+  ],
+  "suggestedPrompts": [
+    "Inspect my Windows Unreal Engine project and verify loopback MCP readiness",
+    "Discover live Unreal Editor MCP tools and summarize project architecture",
+    "Run a guarded Play-In-Editor test and capture structured results"
+  ]
+}

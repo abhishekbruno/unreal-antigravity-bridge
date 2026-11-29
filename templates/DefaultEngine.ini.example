@@ -1,0 +1,6 @@
+; Example Windows loopback listener configuration for Unreal Engine 5.8+ MCP.
+; Place in <ProjectRoot>/Config/DefaultEngine.ini and verify port 8000 stays on 127.0.0.1.
+
+[HTTPServer.Listeners]
+DefaultBindAddress=127.0.0.1
+ListenerOverrides=(Port=8000,BindAddress="127.0.0.1")

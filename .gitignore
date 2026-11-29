@@ -1,0 +1,53 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Testing, linting & coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local runtime artifacts, SQLite indexes, logs & evidence
+*.sqlite
+*.sqlite3
+*.db
+*.log
+*.backup-*
+*.lock
+*.tmp
+data/
+evidence/
+logs/
+reports/*.json
+reports/*.md
+!reports/.gitkeep
+
+# Secrets & environment config
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+*secret*
+
+# IDE & OS clutter
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Local workspace agent overrides
+.agents/*.local.json
