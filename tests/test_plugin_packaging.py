@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import unittest
@@ -39,12 +40,42 @@ class TestPluginPackaging(unittest.TestCase):
             "AGENTS.md",
             "AGENTS.unreal-codex.md",
             "scripts/validate_macos.py",
+            "scripts/platform_adapter",
             "scripts/platform_adapter/macos.py",
+            "scripts/mcp_stdio_bridge.py",
+            "core",
+            "adapters",
             "tests/test_macos_adapter.py",
             "templates/config.toml.example",
         )
         for rel in forbidden:
             self.assertFalse((ROOT / rel).exists(), f"Forbidden legacy/non-Windows artifact present: {rel}")
+
+    def test_no_legacy_or_paid_sdk_imports_in_package(self) -> None:
+        forbidden_roots = {"codex", "claude", "openai", "anthropic", "vertexai"}
+        forbidden_dotted = ("google.generativeai", "google.genai")
+        for folder in ("src", "scripts"):
+            for py_path in (ROOT / folder).rglob("*.py"):
+                tree = ast.parse(py_path.read_text(encoding="utf-8-sig"), filename=str(py_path))
+                for node in ast.walk(tree):
+                    modules: list[str] = []
+                    if isinstance(node, ast.Import):
+                        modules = [alias.name.lower() for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        modules = [node.module.lower()]
+                    for mod in modules:
+                        self.assertNotIn(
+                            mod.split(".")[0],
+                            forbidden_roots,
+                            f"{py_path.name} imports forbidden SDK/client: {mod}",
+                        )
+                        self.assertFalse(
+                            mod == forbidden_dotted[0]
+                            or mod.startswith(forbidden_dotted[0] + ".")
+                            or mod == forbidden_dotted[1]
+                            or mod.startswith(forbidden_dotted[1] + "."),
+                            f"{py_path.name} imports paid SDK: {mod}",
+                        )
 
     def test_no_private_local_paths_or_secrets_in_shipped_sources(self) -> None:
         forbidden_re = re.compile(r"(D:/newpproject|D:\\\\Users\\\\zone|OPENAI_API_KEY\s*=\s*sk-)")

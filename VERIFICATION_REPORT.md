@@ -33,7 +33,7 @@ Live Unreal Editor (`5.8`/`5.9`) and live Antigravity runtime (`App`/`IDE`/`agy`
 | Project indexing & dependency graph | `tests/test_inspect_project.py`, `tests/test_dependencies.py`, `tests/test_project_index.py`, `tests/test_query_index.py`, `tests/test_digest.py` | **PASS** (34 tests) | Real SQLite+FTS5 & Tarjan SCC over mocked session data |
 | Level transactions & auto-save | `tests/test_auto_save_manager.py`, `tests/test_level_transaction.py`, `tests/test_live_guards.py` | **PASS** (37 tests) | Mocked MCP session state machines |
 | Gameplay automation & PIE testing | `tests/test_gameplay_automation.py`, `tests/test_playtest.py` | **PASS** (34 tests) | Mocked pipeline & synthetic UE `Saved/Logs` telemetry |
-| Antigravity manifests, hooks, rules, skills, gateway | `scripts/validate_plugin.py --strict`, `tests/test_plugin_packaging.py`, `tests/test_antigravity_integration.py`, `tests/test_workflows.py`, `tests/test_gateway_install.py`, `tests/test_inspection_gateway.py`, `tests/test_bundled_cli.py` | **PASS** (42 tests + strict validator) | Real bundle validation, CLI fallback & fail-closed gateway tests |
+| Antigravity manifests, hooks, rules, skills, gateway | `scripts/validate_plugin.py --strict`, `tests/test_plugin_packaging.py`, `tests/test_antigravity_integration.py`, `tests/test_workflows.py`, `tests/test_gateway_install.py`, `tests/test_inspection_gateway.py`, `tests/test_bundled_cli.py` | **PASS** (44 tests + strict validator) | Real bundle validation, CLI fallback & fail-closed gateway tests |
 | Windows optimization boundaries (non-mutating) | `tests/test_optimization_boundaries.py` | **PASS** (3 tests) | Enforces `OptimizationNotImplementedError` & `CRITICAL_WINDOWS_PROCESSES` |
 
 ---
@@ -43,7 +43,7 @@ Live Unreal Editor (`5.8`/`5.9`) and live Antigravity runtime (`App`/`IDE`/`agy`
 - **Editable Installation & Dependency Integrity:** `python -m pip check` succeeded (`No broken requirements found.`).
 - **Ruff Lint & Format:** `ruff check src scripts tests` (`All checks passed!`), `ruff format --check src scripts tests` (`90 files already formatted`).
 - **Targeted Security / Gateway / Install Tests:** `48 passed in 1.12s`.
-- **Full Regression Suite:** `pytest -q` -> **`244 passed in 9.99s`** (`0` failed, `0` skipped, `0` warnings).
+- **Full Regression Suite:** `pytest -q` -> **`246 passed in 10.51s`** (`0` failed, `0` skipped, `0` warnings).
 - **Zero-Cost Windows CI (`.github/workflows/ci.yml`):** Manual `workflow_dispatch` on `[self-hosted, Windows]` across Python `3.10`, `3.11`, and `3.12` (`Zero-cost policy`: no `push`/`pull_request` auto-triggers and no hosted `windows-latest` / `ubuntu-latest` / `macos-latest` runners).
 
 ---

@@ -138,3 +138,12 @@ class TestAntigravityIntegration(unittest.TestCase):
             with patch("pathlib.Path.home", return_value=fake_home):
                 found = discover_antigravity_mcp_configs(proj)
             self.assertEqual(found, [cfg.resolve()])
+
+    def test_session_start_detects_engine_source_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            engine = Path(tmpdir) / "UnrealEngine"
+            (engine / "Engine").mkdir(parents=True)
+            (engine / "GenerateProjectFiles.bat").write_text("@echo off\n", encoding="utf-8")
+            resp = build_session_start_response({"workspacePaths": [str(engine)]})
+            msg = resp["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("source tree", msg)

@@ -48,11 +48,11 @@
 - `pytest -v tests/test_gateway_install.py tests/test_inspection_gateway.py tests/test_install.py tests/test_configure.py tests/test_antigravity_integration.py tests/test_optimization_boundaries.py tests/test_plugin_packaging.py tests/test_bundled_cli.py`
 - Result: **`48 passed in 1.12s`**, **0 failed**, **0 warnings**.
 
-### 2.4 Full Regression Suite (`pytest -q`: 244 passed in 9.99s)
+### 2.4 Full Regression Suite (`pytest -q`: 246 passed in 10.51s)
 
 | Test Module | Collected & Passed | Scope / Fixtures Used |
 | :--- | ---: | :--- |
-| `tests/test_antigravity_integration.py` | 7 | `SessionStart`/`PreToolUse` stdin/stdout CLI hooks, MCP config discovery, invalid bundle & hook handler rejection |
+| `tests/test_antigravity_integration.py` | 8 | `SessionStart`/`PreToolUse` stdin/stdout CLI hooks, engine marker detection, MCP config discovery, invalid bundle & hook handler rejection |
 | `tests/test_auto_save_manager.py` | 32 | Package extraction, OFPA support, tool categorization, transactional commits & aborts, PIE blocks (mocked MCP session) |
 | `tests/test_blueprint_authoring.py` | 26 | Bounded Blueprint spec validation, variable/component/pin constraints, DSL codegen, AST parser integration |
 | `tests/test_blueprint_mutation.py` | 17 | `AssetLock` cross-process lock, dry-run guards, durable JSON `Journal`, real UE 5.8 graph fixture (`phase3-native-graph.json`), Win32 identity reject |
@@ -74,13 +74,13 @@
 | `tests/test_optimization_boundaries.py` | 3 | All 5 non-mutating boundary classes, `OptimizationNotImplementedError` gate, critical process & security policy `SecurityViolationError` |
 | `tests/test_platform_detect.py` | 6 | Windows 10/11 allowed; legacy Windows `<10`, `Darwin`, `Linux`, and unknown platforms rejected with `PlatformNotSupportedError` |
 | `tests/test_playtest.py` | 8 | PIE startup/stop state machine, Windows `Saved/Logs` telemetry parsing, clean-run vs gameplay acceptance separation |
-| `tests/test_plugin_packaging.py` | 4 | Strict bundle validation, manifest prompt/displayName rules, removal of Codex/Claude/macOS artifacts, private-path/secret scan |
+| `tests/test_plugin_packaging.py` | 5 | Strict bundle validation, manifest prompt/displayName rules, removal of Codex/Claude/macOS/duplicate artifacts, zero legacy/paid SDK AST imports, private-path/secret scan |
 | `tests/test_project_index.py` | 7 | SQLite+FTS5 schema creation, mtime caching, asset/Blueprint/actor indexing & referencers |
 | `tests/test_query_index.py` | 9 | Deterministic search ranking by name, class, variable, function, and actor |
 | `tests/test_transport.py` | 6 | Live loopback `ThreadingHTTPServer` Streamable HTTP & SSE session headers, `3xx` redirect refusal, closed-port errors |
 | `tests/test_windows_adapter.py` | 8 | Architecture detection, Epic `.item` + `LauncherInstalled.dat` discovery, Windows backslash associations, loopback `netstat` wildcard rejection, CIM identity, launch flags |
 | `tests/test_workflows.py` | 4 | Skill frontmatter verification, Windows INI backslash quoting, CLI wrapper `--help` execution without editable install |
-| **TOTAL** | **244** | **244 passed, 0 failed, 0 skipped, 0 warnings** (`9.99s`) |
+| **TOTAL** | **246** | **246 passed, 0 failed, 0 skipped, 0 warnings** (`10.51s`) |
 
 ### 2.5 Zero-Cost & Hygiene Scan
 - Automated check for secrets, `.env*` files, compiled leftovers, leaked local machine paths, paid AI SDK imports, and billable/auto-triggered GitHub CI runners: **`COST_AND_HYGIENE_ERRORS: 0 []`**.
