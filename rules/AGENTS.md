@@ -1,20 +1,23 @@
-# Unreal Engine Development Rules for Google Antigravity
+# Unreal Engine Bridge Rules for Google Antigravity
 
-When working within an Unreal Engine workspace or communicating with an active Unreal Editor instance:
+These always-on instructions govern Unreal Engine 5 workflows on Windows 10 and Windows 11.
 
-## 1. Toolset Usage and Discovery
-- Unreal Engine 5.8+ uses dynamic Tool Search. The MCP server advertises meta-tools: `list_toolsets`, `describe_toolset`, and `call_tool`.
-- Do not guess or fabricate tool names or arguments. Always discover toolsets via `list_toolsets` and inspect parameter schemas using `describe_toolset`.
-- Dispatch operations via `call_tool` specifying `toolset_name`, `tool_name`, and validated arguments.
-- Refer to the `unreal-mcp` skill for comprehensive execution guidance.
+## Core Execution & Safety Rules
 
-## 2. Operational Safety
-- Verify project identity before issuing mutations. Confirm that the listening editor process belongs to the designated `.uproject`.
-- Save assets promptly using `AssetTools.save_asset` after modifications.
-- Never modify engine files under `/Engine/`. Confine all authoring to the project's `/Game/` directory.
-- Avoid modifying assets or level actors while Play-In-Editor (PIE) is running.
+1. **Windows-Exclusive Runtime**: Operate strictly on Windows 10/11 using PowerShell, Python 3.10+, and supported Windows APIs. Never invoke macOS/Linux binaries or Unix-only tools.
+2. **Loopback-Only MCP**: Connect exclusively to `127.0.0.1` or `localhost` (`http://127.0.0.1:8000/mcp` by default). Reject any non-loopback `HTTPServer.Listeners` binding (`0.0.0.0`, `::`, LAN IPs).
+3. **Identity Verification Before Mutation**: Before calling mutating Unreal MCP tools or writing project assets, confirm the active Editor project name, `.uproject` path, and running Unreal process match the intended target project.
+4. **Protect Unsaved Work**: Check dirty packages and level state before closing the editor, rolling back levels, reloading assets, or launching disruptive operations. Save explicitly when requested and keep level/editor transactions reversible.
+5. **Backed-Up Configuration**: Create timestamped backups before modifying `.uproject`, `.ini`, or Antigravity `.agents` configuration files.
+6. **Evidence Over Claims**: Never report an Unreal asset, Blueprint, C++ build, or Play-In-Editor test as updated or passing unless tool output directly verified execution. Clearly distinguish mocked/offline tests from live Editor integration tests.
+7. **Token-Efficient Tool Discovery**: Prefer compact local index/digest lookups (`project_index`, `generate_project_digest`) and targeted MCP tool searches over dumping full schemas into chat.
+8. **Secrets & Privacy**: Never commit `.env` files, credentials, API tokens, or machine-specific local paths.
+9. **Phase-Gated Windows Optimization**: Only invoke read-only boundary descriptors on `unreal_antigravity_bridge.optimization`; never run unimplemented or unapproved OS/process/disk optimization mutations.
 
-## 3. C++ and Blueprint Conventions
-- Adhere to Unreal Engine naming conventions: prefix `A` for Actors, `U` for UObjects, `F` for structs, `E` for enums, `I` for interfaces.
-- Prefer Unreal Engine reflection macros (`UPROPERTY`, `UFUNCTION`, `UCLASS`, `USTRUCT`).
-- When compiling code, use `LiveCodingToolset.CompileLiveCoding` and await completion before issuing further mutations.
+## Primary Skills
+
+- `unreal-mcp`: Native UE5 loopback MCP connection, diagnostics, tool discovery, level transactions, and resource preflight guidance.
+- `unreal-game`: End-to-end Blueprint authoring, gameplay automation, project indexing, and Play-In-Editor verification.
+- `unreal-playtest`: Bounded PIE test execution, structured state validation, and automated recovery.
+- `create-toolset`: Creating native UE C++ MCP Toolset modules cleanly with UHT-safe conventions.
+- `unreal-skill`: Authoring reusable project-specific Unreal skills inside Antigravity.

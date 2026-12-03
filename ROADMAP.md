@@ -1,84 +1,30 @@
-# Project Roadmap — Unreal Engine for Antigravity
+# Roadmap — Unreal Antigravity Bridge
 
-**Project:** Unreal Engine for Antigravity (`unreal-antigravity-bridge`)  
-**Current Milestone:** **ARC 01 — Phase 02: Native Antigravity Packaging and Skill Activation (COMPLETE)**  
-**Target Engine Target:** Unreal Engine 5.8+ (Verified against UE 5.8.4 CL 58902052)  
-**Primary AI Client:** Google Antigravity  
+## ARC 01 — Foundation, Stabilization & Branch Consolidation
 
----
-
-## Roadmap Progression Overview
-
-```
-[ARC 01: Stabilization & Core]
-  ├── Phase 01: Repository Audit and Core Consolidation       [COMPLETE]
-  ├── Phase 02: Antigravity Native Packaging & Skills         [COMPLETE]
-  └── Phase 03: Live Handshake & PIE Verification             [NEXT / PLANNED]
-
-[ARC 02: Project Intelligence & Blueprint Engine]
-  ├── Phase 01: Linux Platform Adapter & Headless CI         [ROADMAP]
-  ├── Phase 02: Advanced Asset Graph Traversal & Refactoring  [ROADMAP]
-  └── Phase 03: Declarative Blueprint AST Codegen (Resumed)   [PAUSED / ROADMAP]
-
-[ARC 03: Multi-Agent Production & Benchmarks]
-  ├── Phase 01: Five-Star Game Autonomous Production Pipeline [PLANNED]
-  └── Phase 02: Real-time Assistant Integration (UE 5.9+ ACP) [FUTURE]
-```
+- [x] **Source Audit (`SOURCE_AUDIT.md`):** SHA-256 archive & file duplicate check, baseline test execution, license inventory, platform/agent coupling audit.
+- [x] **Repository Initialization & Governance:** Clean PEP 621 `pyproject.toml`, governance docs, `CHANGELOG.md`, and preserved third-party notices (`MIT` + `Apache-2.0`).
+- [x] **Windows-Exclusive Migration:** Removed macOS/Linux adapters, scripts, CI runners, and docs; hardened `WindowsPlatformAdapter` (Epic manifests, `LauncherInstalled.dat`, HKCU registry, `~/.gemini/bin/agy.exe` discovery, loopback-verified port ownership + Win32 CIM identity).
+- [x] **Unreal Functionality Preservation:** Preserved MCP client/session (with UE `5.8` & `5.9` toolset discovery variants), `.uproject` creation, lifecycle CLI, project intelligence SQLite/FTS5 index, Tarjan dependency graph, Blueprint AST/spec/codegen/verify/mutation, auto-save, level transactions, gameplay automation, and PIE testing.
+- [x] **Fail-Closed Antigravity Integration & Zero-Cost Policy:** Native `plugin.json`, guarded stdio `InspectionGateway` (`mcp_config.json`), Windows Python `hooks.json` (`SessionStart` + `PreToolUse`), `rules/AGENTS.md`, `rules/unreal-windows-safety.md`, `rules/zero-cost.md`, and 5 modular `skills/`.
+- [x] **Windows Optimization Boundaries (Non-Mutating):** Typed contracts & policy guards for `windows-optimizer`, `windows-memory`, `windows-storage`, `windows-network`, and `windows-performance` (no system-changing execution).
+- [x] **Branch Consolidation (`integration/unified-main`) & Offline CI Verification:** Preserved legacy `origin/main` (`a601d85`) history cleanly via `-s ours` merge while keeping the consolidated Windows-exclusive tree; verified `246` offline regression tests, Ruff lint/format, `pip check`, strict bundle checks, and `[self-hosted, Windows]` manual CI workflow.
 
 ---
 
-## Milestone Details
+## ARC 01 — Next Execution Gate: Live Antigravity & Unreal Host Acceptance
 
-### ARC 01 — Foundation and Antigravity Enablement
+*(Not yet executed offline; requires physical Windows workstation with UE 5.8+ and Antigravity App/IDE/CLI)*
 
-#### Phase 01: Repository Audit and Core Consolidation
-- **Status:** **COMPLETE** (2026-11-24)
-- **Tag:** `v0.1.0-alpha.1`
-- **Deliverables:**
-  - Full static and dynamic audit of `unreal-codex-bridge-main` and `unreal-engine-skills-for-claude-code-plugin-main`.
-  - Established standalone repository `unreal-antigravity-bridge` with MIT licensing and source attribution.
-  - Extracted client-independent core (`core/transport.py`, `core/session.py`, `core/context.py`, `core/indexing/`, `core/intelligence/`, `core/blueprint/`).
-  - Completed audit, architecture, and migration documentation suites.
-  - 148 automated unit tests (100% passing).
-
-#### Phase 02: Antigravity Native Packaging and Skill Activation
-- **Status:** **COMPLETE** (2026-11-24)
-- **Deliverables:**
-  - Native Antigravity plugin manifest (`plugin.json`), vector logo (`assets/logo.svg`), and suggested prompts.
-  - Native Streamable HTTP MCP configuration (`mcp_config.json`) and Stdio forwarder (`scripts/mcp_stdio_bridge.py`).
-  - Native lifecycle hooks (`hooks.json`) executing `core/context.py --hook` with `SessionStart` context injection.
-  - Antigravity developer rules in `rules/AGENTS.md`.
-  - Elimination of all legacy Codex/Claude manifests and directories (`.codex-plugin/`, `.agents/plugins/marketplace.json`, `AGENTS.unreal-codex.md`, `mcp.json`, `.mcp.json`).
-  - Antigravity CLI plugin validation passing strictly (`agy plugin validate . --strict`).
-  - Expanded test suite from 148 to **155 automated unit tests (100% passing)**.
-  - Comprehensive user guides: Installation, MCP Configuration, Skill Usage, Troubleshooting.
-
-#### Phase 03: Live Handshake and PIE Verification
-- **Status:** **NEXT / PLANNED**
-- **Objectives:**
-  - Validate live loopback connection to active Unreal Engine 5.8.4 editor from Antigravity.
-  - Execute end-to-end safe level duplication, actor spawning, and persistence tests.
-  - Execute automated Play-In-Editor (PIE) test runs with runtime log harvesting.
+- [ ] **Live Antigravity Plugin Verification:** Verify `plugin.json`, `mcp_config.json`, `hooks.json`, and `InspectionGateway` activation inside a live Antigravity runtime on Windows 10/11 (`@pytest.mark.live_antigravity`).
+- [ ] **Live Unreal Editor 5.8 / 5.9 Acceptance:** Execute live `doctor`, `InspectionGateway` read-only roundtrip, scene/asset inspection, and disposable PIE tests against a physical UE 5.8+ project (`@pytest.mark.live_unreal`).
+- [ ] **Protected-Main Integration Review:** Maintainer PR review and fast-forward / squash / merge of `integration/unified-main` into `main` once live host acceptance passes.
 
 ---
 
-### ARC 02 — Project Intelligence and Blueprint Engine
+## ARC 02 — Read-Only Telemetry, Controlled Activation & Windows Optimization Skills
 
-#### Phase 01: Linux Platform Adapter & Headless CI
-- **Objectives:** Implement Linux `/proc` and `ss` process inspection in `adapters/platform/linux.py`. Enable headless containerized verification.
-
-#### Phase 02: Advanced Asset Graph Traversal & Refactoring
-- **Objectives:** Expand `project_dependencies.py` to support automated asset rename impact calculations and dependency breaking prevention.
-
-#### Phase 03: Declarative Blueprint AST Codegen
-- **Objectives:** Resume development on autonomous Blueprint graph generation from declarative DSL specs, compiling graphs directly via editor MCP tools.
-
----
-
-### ARC 03 — Multi-Agent Production & Benchmarks
-
-#### Phase 01: Five-Star Game Autonomous Production Pipeline
-- **Objectives:** Run the Five-Star Game Benchmark end-to-end using Google Antigravity agents, evaluating against `acceptance.json` criteria.
-
-#### Phase 02: Real-time Assistant Integration (UE 5.9+ ACP)
-- **Objectives:** Adapt core tools to interface with Unreal Assistant in UE 5.9 via Agent Client Protocol (ACP).
+- [ ] **Read-Only Windows Resource Preflight:** Implement non-destructive telemetry (`Win32_OperatingSystem` memory/commit headroom, `nvidia-smi` GPU telemetry, NTFS free space, `netsh wlan` diagnostics) under `optimization/`.
+- [ ] **Multi-Instance Port Routing & Guarded Mutation Review:** Safe loopback port allocation across concurrent editors and explicit maintainer signoff on any guarded write surface.
+- [ ] **Executable Windows Optimization Skills:** Approval-gated, audit-logged, reversible operations for `windows-memory`, `windows-storage`, `windows-network`, `windows-performance`, and `windows-optimizer`.
+- [ ] **Expanded Blueprint & Gameplay DSL:** Additional validated Blueprint node/pin types and five-star gameplay acceptance automation.

@@ -1,7 +1,6 @@
-; Unreal Engine ModelContextProtocol editor preferences
-; Merge into <ProjectRoot>/Config/DefaultEditorPerProjectUserSettings.ini
-;
-; Configures automatic server startup upon editor launch, target port, and URL path.
+; Example Windows per-project user settings to auto-start Unreal Engine native MCP on loopback.
+; Written automatically by `python scripts/install.py --project <path.uproject>` into:
+; <ProjectRoot>/Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini
 
 [/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]
 bAutoStartServer=True

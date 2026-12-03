@@ -1,24 +1,22 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "unreal-antigravity-bridge",
-  "displayName": "Unreal Engine for Antigravity",
-  "version": "0.1.0-alpha.2",
-  "description": "Drive Unreal Engine 5.8+ from Google Antigravity via Epic Games' native Model Context Protocol (MCP) toolsets and specialized game development skills.",
-  "author": {
-    "name": "Community adaptation of Epic Games' MIT-licensed Unreal Engine skills"
-  },
+  "displayName": "Unreal Engine Bridge",
+  "version": "0.1.0",
+  "description": "Windows-exclusive Unreal Engine 5 native MCP bridge, project intelligence, Blueprint authoring, safe level transactions, and PIE automation plugin for Google Antigravity.",
   "license": "MIT",
-  "repository": "https://github.com/abhishekbruno/unreal-antigravity-bridge",
   "logo": "assets/logo.svg",
   "keywords": [
     "unreal-engine",
-    "antigravity",
+    "ue5",
     "mcp",
-    "blueprints",
-    "game-development"
+    "windows",
+    "blueprint",
+    "playtest"
   ],
   "suggestedPrompts": [
-    "Inspect my current Unreal level and report the available toolsets.",
-    "Create a simple playable scene in Unreal Engine using MCP tools, then verify and save it.",
-    "Run automated diagnostics on my connected Unreal project and verify MCP status."
+    "Inspect my Windows Unreal Engine project and verify loopback MCP readiness",
+    "Discover live Unreal Editor MCP tools and summarize project architecture",
+    "Run a guarded Play-In-Editor test and capture structured results"
   ]
 }

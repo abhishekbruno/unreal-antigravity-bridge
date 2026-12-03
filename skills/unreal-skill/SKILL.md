@@ -1,6 +1,6 @@
 ---
 name: unreal-skill
-description: "Use this skill when creating, editing, or reviewing an Unreal Engine Agent Skill, a named bundle of instructions registered with the unreal-mcp server (distinct from host agent skills). Trigger when the user wants to add or change a skill that the in-editor agent will load. Concrete triggers: 'create a new Agent Skill', 'add a skill for X workflow', 'edit/update this skill', 'review my skill', 'make a Python skill class', 'create a skill UAsset', 'register a skill so the agent picks it up'; writing or editing a `SKILL.md` inside a UE plugin's `Skills/` or `Python/skills/` folder; defining a Python skill class registered with the skill registry; calling `CreateSkill`, `ListSkills`, or `GetSkills` MCP tools; designing a skill's name, description, or instruction body. SKIP for: authoring a toolset (use create-toolset), invoking an existing skill at runtime (use unreal-mcp), editing local host skills, or generic uses of the word 'skill'."
+description: "Use this skill when creating, editing, or reviewing an Unreal Engine Agent Skill, a named bundle of instructions registered with the unreal-mcp server (distinct from Antigravity plugin skills under `skills/`). Trigger when the user wants to add or change a skill that the in-editor agent will load. Concrete triggers: 'create a new Agent Skill', 'add a skill for X workflow', 'edit/update this skill', 'review my skill', 'make a Python skill class', 'create a skill UAsset', 'register a skill so Antigravity or the in-editor agent picks it up'; writing or editing a `SKILL.md` inside a UE plugin's `Skills/` or `Python/skills/` folder; defining a Python skill class registered with the skill registry; calling `CreateSkill`, `ListSkills`, or `GetSkills` MCP tools; designing a skill's name, description, or instruction body. SKIP for: authoring a toolset (use create-toolset), invoking an existing skill at runtime (use unreal-mcp), editing local Antigravity plugin skills under `skills/` or `.agents/skills/`, or generic uses of the word 'skill'."
 ---
 
 # Unreal Skill
@@ -60,10 +60,8 @@ import unreal
 
 from toolset_registry.agent_skill import agent_skill
 
-_INSTRUCTIONS = (
-    'Do X before Y, because Z.\n'
-    'Always verify the result after performing the operation.\n'
-)
+_INSTRUCTIONS = "Do X before Y, because Z.\nAlways verify the result after performing the operation.\n"
+
 
 @agent_skill
 class MySkill(unreal.AgentSkill):

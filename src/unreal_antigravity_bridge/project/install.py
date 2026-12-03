@@ -1,0 +1,240 @@
+"""Install Antigravity plugin, skills, hooks, rules, and MCP config for a Windows Unreal project."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from unreal_antigravity_bridge.antigravity.config import mcp_config_content
+from unreal_antigravity_bridge.project.configure import ini_content
+
+PLUGIN_NAME = "unreal-antigravity-bridge"
+BUNDLE_FILES = ("plugin.json", "mcp_config.json", "hooks.json", "LICENSE", "THIRD_PARTY_NOTICES.md")
+BUNDLE_DIRS = ("assets", "rules", "skills")
+SKILL_NAMES = ("unreal-mcp", "unreal-game", "unreal-playtest", "create-toolset", "unreal-skill")
+START_MARKER = "<!-- unreal-antigravity-start -->"
+END_MARKER = "<!-- unreal-antigravity-end -->"
+
+
+def resolve_bundle_root() -> Path:
+    """Locate the repository/plugin root containing ``plugin.json`` and ``skills/``."""
+    package_root = Path(__file__).resolve().parents[3]
+    if (package_root / "plugin.json").is_file() and (package_root / "skills").is_dir():
+        return package_root
+    cwd_root = Path.cwd()
+    if (cwd_root / "plugin.json").is_file() and (cwd_root / "skills").is_dir():
+        return cwd_root
+    return package_root
+
+
+def write_text_if_changed(path: Path, content: str) -> bool:
+    """Write UTF-8 text to *path* only if its content differs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text(encoding="utf-8") == content:
+        return False
+    path.write_text(content, encoding="utf-8")
+    return True
+
+
+def enable_project_plugins(uproject: Path) -> bool:
+    """Enable ``ModelContextProtocol`` and ``AllToolsets`` in *uproject* with a timestamped backup."""
+    with uproject.open(encoding="utf-8-sig") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise ValueError("Project .uproject must contain a JSON object")
+    plugins = data.setdefault("Plugins", [])
+    if not isinstance(plugins, list):
+        raise ValueError("Expected a Plugins JSON array in .uproject")
+
+    changed = False
+    for name in ("ModelContextProtocol", "AllToolsets"):
+        existing = next((p for p in plugins if isinstance(p, dict) and p.get("Name") == name), None)
+        if existing is None:
+            plugins.append({"Name": name, "Enabled": True})
+            changed = True
+        elif existing.get("Enabled") is not True:
+            existing["Enabled"] = True
+            changed = True
+
+    if changed:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup_path = uproject.with_name(uproject.name + f".backup-{stamp}")
+        shutil.copy2(uproject, backup_path)
+        uproject.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"  Enabled Unreal MCP and AllToolsets; backup: {backup_path}")
+    return changed
+
+
+def enable_autostart(project_dir: Path, port: int) -> None:
+    """Configure Windows Editor per-project user settings to auto-start Unreal MCP on *port*."""
+    ini = project_dir / "Saved" / "Config" / "WindowsEditor" / "EditorPerProjectUserSettings.ini"
+    header = "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings"
+    existing = ini.read_text(encoding="utf-8-sig") if ini.exists() else ""
+    updated = ini_content(
+        existing,
+        header,
+        {
+            "bAutoStartServer": "True",
+            "ServerPortNumber": str(port),
+            "ServerUrlPath": "/mcp",
+        },
+    )
+    write_text_if_changed(ini, updated)
+
+
+def install_plugin_files(project_dir: Path, port: int, bundle: Path | None = None) -> Path:
+    """Stage the native Antigravity plugin bundle into ``<project_dir>/.agents/plugins/``."""
+    src_bundle = bundle or resolve_bundle_root()
+    dst = project_dir / ".agents" / "plugins" / PLUGIN_NAME
+    dst.mkdir(parents=True, exist_ok=True)
+
+    for name in BUNDLE_FILES:
+        src_file = src_bundle / name
+        if not src_file.is_file():
+            continue
+        payload = src_file.read_text(encoding="utf-8")
+        if name == "mcp_config.json":
+            data = json.loads(payload)
+            server = data["mcpServers"]["unreal-mcp"]
+            if "command" not in server:
+                server["serverUrl"] = f"http://127.0.0.1:{port}/mcp"
+            payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        write_text_if_changed(dst / name, payload)
+
+    for folder in BUNDLE_DIRS:
+        src_dir = src_bundle / folder
+        if src_dir.is_dir():
+            shutil.copytree(src_dir, dst / folder, dirs_exist_ok=True)
+
+    for script_name in ("antigravity_hook.py", "inspection_gateway.py"):
+        script = src_bundle / "scripts" / script_name
+        if script.is_file():
+            write_text_if_changed(dst / "scripts" / script_name, script.read_text(encoding="utf-8"))
+
+    # Also copy src/ package if present so standalone staged hook/CLI execution resolves cleanly
+    src_pkg = src_bundle / "src" / "unreal_antigravity_bridge"
+    if src_pkg.is_dir():
+        shutil.copytree(
+            src_pkg,
+            dst / "src" / "unreal_antigravity_bridge",
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+
+    return dst
+
+
+def merge_antigravity_mcp(project_dir: Path, port: int) -> None:
+    """Merge ``unreal-mcp`` into ``<project_dir>/.agents/mcp_config.json`` without clobbering siblings."""
+    cfg_path = project_dir / ".agents" / "mcp_config.json"
+    endpoint = f"http://127.0.0.1:{port}/mcp"
+    existing = cfg_path.read_text(encoding="utf-8-sig") if cfg_path.exists() else ""
+    staged = project_dir / ".agents" / "plugins" / PLUGIN_NAME
+    staged_config = staged / "mcp_config.json"
+    if staged_config.is_file():
+        server = json.loads(staged_config.read_text(encoding="utf-8"))["mcpServers"]["unreal-mcp"]
+        if "command" in server:
+            data = json.loads(existing) if existing.strip() else {}
+            servers = data.setdefault("mcpServers", {})
+            if not isinstance(servers, dict):
+                raise ValueError("mcpServers must be an object")
+            current = servers.get("unreal-mcp")
+            if (
+                isinstance(current, dict)
+                and isinstance(current.get("command"), str)
+                and current["command"].strip()
+            ):
+                # Preserve existing configured command gateways (variables, disabled state, args, formatting) byte-for-byte.
+                return
+            # Workspace registrations cannot expand PLUGIN_ROOT. Keep them off
+            # until the operator supplies the intended project and engine.
+            server["args"] = [
+                arg.replace("${PLUGIN_ROOT}", str(staged.resolve())) for arg in server.get("args", [])
+            ]
+            server["disabled"] = True
+            servers["unreal-mcp"] = server
+            updated = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            if existing.strip() and existing != updated:
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                shutil.copy2(cfg_path, cfg_path.with_name(cfg_path.name + f".backup-{stamp}"))
+            write_text_if_changed(cfg_path, updated)
+            return
+    if existing.strip():
+        data = json.loads(existing)
+        servers = data.setdefault("mcpServers", {})
+        if isinstance(servers, dict) and "unreal-mcp" in servers:
+            servers["unreal-mcp"] = {"serverUrl": endpoint, "timeoutSeconds": 180}
+            updated = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        else:
+            updated = mcp_config_content(existing, endpoint)
+    else:
+        updated = mcp_config_content("", endpoint)
+    write_text_if_changed(cfg_path, updated)
+
+
+def merge_agent_guidance(project_dir: Path, bundle: Path | None = None) -> None:
+    """Append bounded Antigravity Unreal guidance into ``<project_dir>/AGENTS.md``."""
+    src_bundle = bundle or resolve_bundle_root()
+    agents = project_dir / "AGENTS.md"
+    content = agents.read_text(encoding="utf-8-sig") if agents.exists() else ""
+    if START_MARKER in content:
+        return
+    rules_file = src_bundle / "rules" / "AGENTS.md"
+    guidance = (
+        rules_file.read_text(encoding="utf-8")
+        if rules_file.is_file()
+        else (
+            "# Unreal Editor automation conventions for Antigravity\n\n"
+            "Use the `unreal-mcp` skill and loopback `unreal-mcp` tools to inspect and modify "
+            "the running Windows Unreal Editor. Never claim an asset or level was edited unless "
+            "live MCP tools succeeded.\n"
+        )
+    )
+    suffix = f"\n{START_MARKER}\n{guidance.strip()}\n{END_MARKER}\n"
+    prefix = (content.rstrip() + "\n") if content.strip() else ""
+    write_text_if_changed(agents, prefix + suffix.lstrip("\n") if not prefix else prefix + suffix)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for installing Unreal Antigravity Bridge into a project."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True, help="Path to target .uproject file")
+    parser.add_argument("--port", type=int, default=8000, help="Unreal MCP listening port (default 8000)")
+    parser.add_argument(
+        "--no-autostart",
+        action="store_true",
+        help="Do not alter WindowsEditor Unreal MCP auto-start INI settings",
+    )
+    args = parser.parse_args(argv)
+    if not 1024 <= args.port <= 65535:
+        parser.error("--port must be between 1024 and 65535")
+    uproject = Path(args.project).expanduser().resolve()
+    if not uproject.is_file() or uproject.suffix.lower() != ".uproject":
+        parser.error("--project must point to an existing .uproject file")
+
+    bundle = resolve_bundle_root()
+    if not (bundle / "plugin.json").exists():
+        parser.error("Run this installer from an Unreal Antigravity Bridge checkout or plugin bundle")
+
+    project_dir = uproject.parent
+    print(f"Installing Antigravity <-> Unreal integration for: {uproject}")
+    try:
+        enable_project_plugins(uproject)
+        if not args.no_autostart:
+            enable_autostart(project_dir, args.port)
+        install_plugin_files(project_dir, args.port, bundle=bundle)
+        merge_antigravity_mcp(project_dir, args.port)
+        merge_agent_guidance(project_dir, bundle=bundle)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    print("Installed Antigravity plugin bundle (.agents/plugins/unreal-antigravity-bridge),")
+    print("workspace MCP config (.agents/mcp_config.json), and AGENTS.md guidance.")
+    print("Run `python scripts/doctor.py --project <path.uproject> --engine <UE_root>` after launch.")
+    print(f"SECURITY: keep port {args.port} bound to 127.0.0.1; commit/back up before bulk edits.")
+    return 0

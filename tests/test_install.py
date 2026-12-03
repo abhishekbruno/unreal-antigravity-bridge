@@ -1,91 +1,119 @@
-import importlib.util
+"""Tests for Windows Antigravity project installer (`project/install.py`)."""
+
+from __future__ import annotations
+
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
-PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("unreal_antigravity_installer", PACKAGE_ROOT / "scripts" / "install.py")
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
+from unreal_antigravity_bridge.project import install as installer
 
 
-class InstallerTests(unittest.TestCase):
-    def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp_dir.cleanup)
-        self.root = Path(self.temp_dir.name)
-        self.project = self.root / "MyGame.uproject"
-        self.project.write_text(
-            json.dumps({"FileVersion": 3, "Plugins": [{"Name": "MyPlugin", "Enabled": True}]}),
+class InstallTests(unittest.TestCase):
+    """Verify idempotent installation of `.uproject`, WindowsEditor INI, `.agents/`, and plugin bundle."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.uproject = self.root / "DemoGame.uproject"
+        self.uproject.write_text(json.dumps({"FileVersion": 3, "Plugins": []}), encoding="utf-8")
+        self.bundle = Path(__file__).resolve().parents[1]
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_install(self, port: int = 8000, *, no_autostart: bool = False) -> None:
+        installer.enable_project_plugins(self.uproject)
+        if not no_autostart:
+            installer.enable_autostart(self.root, port)
+        installer.install_plugin_files(self.root, port, bundle=self.bundle)
+        installer.merge_antigravity_mcp(self.root, port)
+        installer.merge_agent_guidance(self.root, bundle=self.bundle)
+
+    def test_first_install_and_idempotency(self) -> None:
+        self.run_install(8000)
+
+        uproj = json.loads(self.uproject.read_text(encoding="utf-8"))
+        plugins = {p["Name"]: p["Enabled"] for p in uproj["Plugins"]}
+        self.assertTrue(plugins["ModelContextProtocol"])
+        self.assertTrue(plugins["AllToolsets"])
+
+        ini = self.root / "Saved" / "Config" / "WindowsEditor" / "EditorPerProjectUserSettings.ini"
+        self.assertTrue(ini.is_file())
+        ini_text = ini.read_text(encoding="utf-8")
+        self.assertIn("bAutoStartServer=True", ini_text)
+        self.assertIn("ServerPortNumber=8000", ini_text)
+
+        staged = self.root / ".agents" / "plugins" / "unreal-antigravity-bridge"
+        self.assertTrue((staged / "plugin.json").is_file())
+        self.assertTrue((staged / "hooks.json").is_file())
+        self.assertTrue((staged / "skills" / "unreal-game" / "SKILL.md").is_file())
+        self.assertTrue((staged / "skills" / "unreal-playtest" / "SKILL.md").is_file())
+        self.assertTrue((staged / "rules" / "AGENTS.md").is_file())
+        self.assertTrue((staged / "scripts" / "antigravity_hook.py").is_file())
+
+        mcp_cfg = json.loads((self.root / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
+        self.assertNotIn("serverUrl", mcp_cfg["mcpServers"]["unreal-mcp"])
+        self.assertTrue(mcp_cfg["mcpServers"]["unreal-mcp"]["disabled"])
+        self.assertIn("inspection_gateway.py", mcp_cfg["mcpServers"]["unreal-mcp"]["args"][0])
+
+        # Re-run must be idempotent
+        self.run_install(8000)
+        agents_md = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(agents_md.count(installer.START_MARKER), 1)
+        self.assertEqual(len(list(self.root.glob("DemoGame.uproject.backup-*"))), 1)
+
+    def test_preserves_existing_antigravity_servers_and_guidance(self) -> None:
+        agents_dir = self.root / ".agents"
+        agents_dir.mkdir(parents=True)
+        (agents_dir / "mcp_config.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "context7": {"serverUrl": "https://example.com/mcp"},
+                        "unreal-mcp": {"serverUrl": "http://127.0.0.1:9999/mcp"},
+                    }
+                }
+            ),
             encoding="utf-8",
         )
+        (self.root / "AGENTS.md").write_text("Custom studio rules.\n", encoding="utf-8")
 
-    def install(self, port=8000):
-        installer.enable_project_plugins(self.project)
-        installer.enable_autostart(self.root, port)
-        installer.install_plugin_files(self.root, port)
-        installer.merge_mcp_config(self.root, port)
-        installer.merge_agent_guidance(self.root)
+        self.run_install(8234, no_autostart=True)
 
-    def test_project_plugins_backup_and_idempotence(self):
-        self.install()
-        source = json.loads(self.project.read_text(encoding="utf-8"))
-        enabled = {p["Name"] for p in source["Plugins"] if p.get("Enabled")}
-        self.assertTrue({"ModelContextProtocol", "AllToolsets", "MyPlugin"} <= enabled)
+        cfg = json.loads((agents_dir / "mcp_config.json").read_text(encoding="utf-8"))
+        self.assertIn("context7", cfg["mcpServers"])
+        self.assertNotIn("serverUrl", cfg["mcpServers"]["unreal-mcp"])
+        self.assertTrue(cfg["mcpServers"]["unreal-mcp"]["disabled"])
+        self.assertTrue(list(agents_dir.glob("mcp_config.json.backup-*")))
+        self.assertTrue(
+            (self.root / "AGENTS.md").read_text(encoding="utf-8").startswith("Custom studio rules.")
+        )
+        staged_mcp = json.loads(
+            (self.root / ".agents" / "plugins" / "unreal-antigravity-bridge" / "mcp_config.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertNotIn("serverUrl", staged_mcp["mcpServers"]["unreal-mcp"])
+        self.assertEqual(staged_mcp["mcpServers"]["unreal-mcp"]["command"], "python")
+        self.assertEqual(len(staged_mcp["mcpServers"]["unreal-mcp"]["variables"]), 3)
 
-        # Check backup created
-        backups = list(self.root.glob("MyGame.uproject.backup-*"))
-        self.assertEqual(len(backups), 1)
-
-        # Re-run install; verify idempotence and no duplicate backup
-        self.install()
-        self.assertEqual(len(list(self.root.glob("MyGame.uproject.backup-*"))), 1)
-
-        # Check project MCP config
-        project_mcp = json.loads((self.root / "mcp_config.json").read_text())
-        self.assertIn("unreal-mcp", project_mcp["mcpServers"])
-        self.assertEqual(project_mcp["mcpServers"]["unreal-mcp"]["url"], "http://127.0.0.1:8000/mcp")
-
-        # Check installed plugin bundle
-        plugin_dir = self.root / ".agents" / "plugins" / "unreal-antigravity-bridge"
-        self.assertTrue((plugin_dir / "plugin.json").is_file())
-        self.assertTrue((plugin_dir / "mcp_config.json").is_file())
-        self.assertTrue((plugin_dir / "hooks.json").is_file())
-        self.assertTrue((plugin_dir / "rules" / "AGENTS.md").is_file())
-        self.assertTrue((plugin_dir / "skills" / "unreal-mcp" / "SKILL.md").is_file())
-
-        installed_mcp = json.loads((plugin_dir / "mcp_config.json").read_text())
-        self.assertEqual(installed_mcp["mcpServers"]["unreal-mcp"]["url"], "http://127.0.0.1:8000/mcp")
-
-    def test_custom_port_configuration(self):
-        self.install(port=8500)
-        project_mcp = json.loads((self.root / "mcp_config.json").read_text())
-        self.assertEqual(project_mcp["mcpServers"]["unreal-mcp"]["url"], "http://127.0.0.1:8500/mcp")
-
-        plugin_dir = self.root / ".agents" / "plugins" / "unreal-antigravity-bridge"
-        installed_mcp = json.loads((plugin_dir / "mcp_config.json").read_text())
-        self.assertEqual(installed_mcp["mcpServers"]["unreal-mcp"]["url"], "http://127.0.0.1:8500/mcp")
-
-    def test_autostart_updates_existing_section(self):
-        ini = self.root / "Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini"
+    def test_autostart_updates_existing_ini_preserving_unrelated_keys(self) -> None:
+        ini = self.root / "Saved" / "Config" / "WindowsEditor" / "EditorPerProjectUserSettings.ini"
         ini.parent.mkdir(parents=True)
         ini.write_text(
-            "[Other]\nFoo=Bar\n[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]\nbAutoStartServer=False\nServerPortNumber=9900\n[After]\nBaz=Qux\n"
+            "[OtherSection]\nKeepMe=true\n\n"
+            "[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]\n"
+            "bEnableToolSearch=False\n"
+            "bAutoStartServer=False\n"
+            "ServerPortNumber=9999\n",
+            encoding="utf-8",
         )
-        installer.enable_autostart(self.root, 8000)
-        content = ini.read_text()
-        self.assertIn("[Other]\nFoo=Bar", content)
-        self.assertIn("[After]\nBaz=Qux", content)
-        self.assertIn("bAutoStartServer=True", content)
-        self.assertIn("ServerPortNumber=8000", content)
-        installer.enable_autostart(self.root, 8000)
-        self.assertEqual(ini.read_text(), content)
-
-    def test_mcp_skill_frontmatter(self):
-        skill = (PACKAGE_ROOT / "skills/unreal-mcp/SKILL.md").read_text(encoding="utf-8")
-        self.assertTrue(skill.startswith("---\nname: unreal-mcp\n"))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        installer.enable_autostart(self.root, 8456)
+        updated = ini.read_text(encoding="utf-8")
+        self.assertIn("KeepMe=true", updated)
+        self.assertIn("bEnableToolSearch=False", updated)
+        self.assertIn("bAutoStartServer=True", updated)
+        self.assertIn("ServerPortNumber=8456", updated)
+        self.assertIn("ServerUrlPath=/mcp", updated)

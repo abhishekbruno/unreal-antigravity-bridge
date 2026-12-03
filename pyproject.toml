@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unreal-antigravity-bridge"
+version = "0.1.0"
+description = "Windows-exclusive Unreal Engine 5.8+ integration plugin and Python control bridge for Google Antigravity via native MCP."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Unreal Antigravity Bridge Contributors" },
+]
+keywords = ["unreal-engine", "antigravity", "mcp", "windows", "blueprints", "gamedev"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows :: Windows 10",
+  "Operating System :: Microsoft :: Windows :: Windows 11",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Games/Entertainment",
+  "Topic :: Software Development",
+]
+dependencies = [
+  "tomli>=2.0.0; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "ruff>=0.15.0",
+]
+
+[project.scripts]
+unreal-antigravity-bridge = "unreal_antigravity_bridge.project.lifecycle:main"
+uab-doctor = "unreal_antigravity_bridge.project.doctor:main"
+uab-install = "unreal_antigravity_bridge.project.install:main"
+uab-playtest = "unreal_antigravity_bridge.automation.playtest:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "scripts"]
+addopts = "-ra --strict-markers"
+markers = [
+  "live_unreal: marks tests requiring a live Windows Unreal Editor instance (deselected unless run explicitly)",
+  "live_antigravity: marks tests requiring a live Antigravity runtime (deselected unless run explicitly)",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+src = ["src", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["unreal_antigravity_bridge"]

@@ -1,76 +1,27 @@
-# First-Time MCP Server Setup
+# Set Up Unreal MCP and Google Antigravity (Windows 10/11)
 
-Follow these steps to configure Unreal Engine 5.8+ to communicate via Model Context Protocol (MCP).
+## Project Installation (Recommended)
 
----
-
-## 1. Enable Required Plugins in `.uproject`
-
-Unreal Engine requires two native plugins to enable MCP tooling:
-1. `ModelContextProtocol`: The embedded HTTP server and JSON-RPC 2.0 router.
-2. `AllToolsets`: The aggregator exposing all 53 editor toolsets and 832 tools.
-
-Open your project's `.uproject` file in a text editor. Add or update the `Plugins` array:
-
-```json
-{
-  "FileVersion": 3,
-  "EngineAssociation": "5.8",
-  "Plugins": [
-    {
-      "Name": "ModelContextProtocol",
-      "Enabled": true
-    },
-    {
-      "Name": "AllToolsets",
-      "Enabled": true
-    }
-  ]
-}
-```
-
-*Note:* `AllToolsets` is disabled by default in engine builds and must be explicitly enabled.
-
----
-
-## 2. Enable Server Auto-Start on Launch
-
-By default, the MCP server does not start automatically. To ensure the server starts whenever the editor launches:
-
-Add the following block to:
-`<ProjectRoot>/Saved/Config/<Platform>Editor/EditorPerProjectUserSettings.ini`
-(Or `<ProjectRoot>/Config/DefaultEngine.ini` for project-wide defaults):
-
-```ini
-[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]
-bAutoStartServer=True
-ServerPortNumber=8000
-```
-
----
-
-## 3. Strict Loopback Binding Configuration
-
-To prevent exposing the unauthenticated editor port to local network interfaces, ensure loopback binding is set in `Config/DefaultEngine.ini`:
-
-```ini
-[HTTPServer.Listeners]
-DefaultBindAddress=127.0.0.1
-+ListenerOverrides=(Port=8000,BindAddress="127.0.0.1")
-```
-
-The preflight security guards in `unreal-antigravity-bridge` (`guard_listener_overrides`) will reject wildcard (`0.0.0.0`, `::`) or public network bindings.
-
----
-
-## 4. Verification
-
-1. Launch Unreal Editor with your project.
-2. In the Output Log (`Window > Developer Tools > Output Log`), verify:
+1. In Unreal Engine 5.8+ on Windows, enable **Unreal MCP** (`ModelContextProtocol`) and **All Toolsets** (`AllToolsets`), or let the installer enable them for you with a backup of your `.uproject`.
+2. Run the Windows installer from a repository checkout or editable environment:
+   ```powershell
+   python scripts/install.py --project "C:\Path\To\YourGame.uproject" --port 8000
    ```
-   LogModelContextProtocol: Display: MCP Server started on http://127.0.0.1:8000/mcp
+   This enables the required Unreal plugins cleanly (with timestamped backups), configures `Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini` to auto-start MCP on `127.0.0.1:8000/mcp`, writes `<ProjectRoot>/.agents/mcp_config.json`, stages `<ProjectRoot>/.agents/plugins/unreal-antigravity-bridge/`, and updates `<ProjectRoot>/AGENTS.md`.
+3. Validate prerequisites before launching Unreal Editor:
+   ```powershell
+   python scripts/doctor.py --project "C:\Path\To\YourGame.uproject"
    ```
-3. Test connectivity with the diagnostic tool:
-   ```bash
-   python scripts/doctor.py --project /path/to/YourProject.uproject
+4. Launch the editor via CLI or Epic Games Launcher:
+   ```powershell
+   python scripts/editor_lifecycle.py launch --project "C:\Path\To\YourGame.uproject" --port 8000
    ```
+5. Open your project in Google Antigravity (App, IDE, or CLI) and verify connection with a read-only actor or toolset query before editing assets.
+
+## Global Plugin Installation
+
+You can also validate and install the plugin bundle cleanly against Antigravity's customization root (`~/.gemini/config`) using `python scripts/validate_plugin.py` and copying/linking the validated plugin folder (excluding `.git`, `__pycache__`, and scratch directories).
+
+## Multiple Projects / Ports
+
+Assign each concurrent Unreal Editor instance a distinct loopback port via `-ModelContextProtocolPort=<port>` and matching `.agents/mcp_config.json` `serverUrl` (`http://127.0.0.1:<port>/mcp`). Always bind `127.0.0.1` only.

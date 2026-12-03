@@ -1,56 +1,53 @@
-# Python bytecode and caches
+# Python bytecode & caches
 __pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Testing, linting & coverage
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .coverage
 htmlcov/
 
-# Local databases and indices
+# Local runtime artifacts, SQLite indexes, logs & evidence
 *.sqlite
 *.sqlite3
 *.db
-*.db-journal
-*.db-wal
-*.db-shm
+*.log
+*.backup-*
+*.lock
+*.tmp
+data/
+evidence/
+logs/
+reports/*.json
+reports/*.md
+!reports/.gitkeep
 
-# Mutation lock and journal files
-*.mutation.lock
-*.journal.json
-
-# Environment and machine-specific configs
+# Secrets & environment config
 .env
 .env.*
-!.env.example
-.venv/
-env/
-venv/
-ENV/
-*.local
+*.pem
+*.key
+credentials*.json
+*secret*
 
-# IDE and OS files
-.idea/
+# IDE & OS clutter
 .vscode/
-*.swp
-*.swo
-.DS_Store
+.idea/
 Thumbs.db
 Desktop.ini
 
-# Backup and temporary files
-*.bak
-*.backup-*
-*.tmp
-
-# Unreal Engine generated folders and caches
-Intermediate/
-Saved/
-DerivedDataCache/
-Binaries/
-Build/
-*.VC.db
-*.opensdf
-*.sdf
-*.sln
-*.suo
-
+# Local workspace agent overrides
+.agents/*.local.json

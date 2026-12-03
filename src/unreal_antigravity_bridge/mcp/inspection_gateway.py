@@ -1,0 +1,169 @@
+"""Fail-closed, read-only stdio gateway to a selected native Unreal MCP editor.
+
+This gateway deliberately cannot grant mutation permissions. It exposes a small
+audited inspection surface; unknown tools and generic execution are denied.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from unreal_antigravity_bridge.errors import MCPError
+from unreal_antigravity_bridge.mcp.client import Client, validate_endpoint
+from unreal_antigravity_bridge.mcp.session import UnrealSession
+
+READ_TOOLS = {
+    "editor_toolset.toolsets.scene.SceneTools": {"get_current_level", "find_actors", "get_folders"},
+    "editor_toolset.toolsets.actor.ActorTools": {"get_label", "get_actor_transform", "get_components"},
+    "editor_toolset.toolsets.asset.AssetTools": {
+        "exists",
+        "is_dirty",
+        "get_asset_class",
+        "get_dependencies",
+        "get_referencers",
+    },
+    "editor_toolset.toolsets.object.ObjectTools": {"get_properties", "list_properties", "get_class"},
+    "EditorToolset.EditorAppToolset": {"IsPIERunning", "GetSelectedActors", "GetOpenAssets"},
+    "EditorToolset.LogsToolset": {"GetLogEntries"},
+}
+META_TOOLS = {"list_toolsets", "describe_toolset", "describe_toolsets", "describe_tools"}
+MAX_LINE = 1024 * 1024
+
+
+class InspectionGateway:
+    """Terminate the client session and forward only identity-verified reads."""
+
+    def __init__(self, session: UnrealSession, project: Path | str, engine: Path | str):
+        self.session = session
+        self.project = Path(project).resolve()
+        self.engine = Path(engine).resolve()
+        self.initialized = False
+
+    def handle(self, message: Any) -> dict[str, Any] | None:
+        """Return a JSON-RPC response, or no response for a notification."""
+        request_id = message.get("id") if isinstance(message, dict) else None
+
+        def error(code: int, text: str) -> dict[str, Any]:
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": text}}
+
+        if (
+            not isinstance(message, dict)
+            or message.get("jsonrpc") != "2.0"
+            or not isinstance(message.get("method"), str)
+        ):
+            return error(-32600, "Invalid JSON-RPC request")
+        # Notifications must never execute tools, even if a client omits an ID.
+        if "id" not in message:
+            return None
+        if isinstance(request_id, bool) or not isinstance(request_id, (str, int)):
+            return error(-32600, "Request ID must be a string or integer")
+        method = message["method"]
+        params = message.get("params", {})
+        if not isinstance(params, dict):
+            return error(-32602, "Parameters must be an object")
+        try:
+            if method == "initialize":
+                protocol = params.get("protocolVersion")
+                if protocol not in Client.SUPPORTED_PROTOCOLS:
+                    return error(-32602, "Unsupported MCP protocol version")
+                self.initialized = False
+                self.session.connect()
+                self.session.verify_identity(self.project, self.engine)
+                self.initialized = True
+                result: Any = {
+                    "protocolVersion": protocol,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "unreal-inspection-gateway", "version": "0.1.0"},
+                    "instructions": "Read-only Unreal inspection. Mutations and generic execution are disabled.",
+                }
+            elif not self.initialized:
+                return error(-32000, "Initialize the gateway first")
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                self.session.verify_identity(self.project, self.engine)
+                result = {
+                    "tools": [t for t in self.session.top_tools if t["name"] in META_TOOLS | {"call_tool"}]
+                }
+            elif method == "tools/call":
+                name = params.get("name")
+                arguments = params.get("arguments", {})
+                if not isinstance(name, str) or not isinstance(arguments, dict):
+                    return error(-32602, "Tool name and arguments are required")
+                allowed = name in META_TOOLS
+                if name == "call_tool":
+                    toolset = arguments.get("toolset_name")
+                    tool = arguments.get("tool_name")
+                    allowed = (
+                        isinstance(toolset, str)
+                        and isinstance(tool, str)
+                        and tool in READ_TOOLS.get(toolset, set())
+                    )
+                if not allowed:
+                    result = {
+                        "isError": True,
+                        "content": [{"type": "text", "text": "Read-only gateway: capability denied"}],
+                    }
+                else:
+                    self.session.verify_identity(self.project, self.engine)
+                    result = self.session.client.call(name, arguments)
+            else:
+                return error(-32601, "Method not supported by inspection gateway")
+            return {"jsonrpc": "2.0", "id": request_id, "result": result}
+        except (MCPError, ValueError, OSError, KeyError, TypeError):
+            # Do not expose editor logs, paths, arguments or credentials in errors.
+            failure = {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Unreal inspection failed; verify selected editor identity and connectivity",
+                    }
+                ],
+            }
+            if method == "tools/call":
+                return {"jsonrpc": "2.0", "id": request_id, "result": failure}
+            return error(-32000, "Unreal connection or identity verification failed")
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Serve bounded newline-delimited JSON; stdout is protocol-only."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True, type=Path)
+    parser.add_argument("--engine", required=True, type=Path)
+    parser.add_argument("--endpoint", required=True)
+    args = parser.parse_args(argv)
+    if not args.project.is_file() or args.project.suffix.lower() != ".uproject":
+        parser.error("An existing .uproject file is required")
+    if not (args.engine / "Engine/Build/Build.version").is_file():
+        parser.error("An existing Unreal engine root is required")
+    try:
+        validate_endpoint(args.endpoint)
+    except ValueError as exc:
+        parser.error(str(exc))
+    gateway = InspectionGateway(
+        UnrealSession(args.endpoint, timeout=30, auto_save=False), args.project, args.engine
+    )
+    while True:
+        line = sys.stdin.buffer.readline(MAX_LINE + 1)
+        if not line:
+            return 0
+        if len(line) > MAX_LINE:
+            print("Oversized MCP request; closing gateway", file=sys.stderr)
+            return 1
+        try:
+            message = json.loads(line)
+        except (ValueError, UnicodeError):
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON"}}
+        else:
+            response = gateway.handle(message)
+        if response is not None:
+            print(json.dumps(response), flush=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

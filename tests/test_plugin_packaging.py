@@ -1,134 +1,91 @@
-"""Unit tests for native Google Antigravity plugin manifest, MCP config, hooks, and skill packaging."""
+"""Antigravity plugin packaging, cleanliness, and secret/platform hygiene tests."""
 
+from __future__ import annotations
+
+import ast
 import json
-from pathlib import Path
 import re
-import shutil
-import subprocess
 import unittest
+from pathlib import Path
+
+from unreal_antigravity_bridge.antigravity.config import validate_plugin_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class PluginPackagingTests(unittest.TestCase):
-    def test_native_plugin_json_schema(self):
-        manifest_path = ROOT / "plugin.json"
-        self.assertTrue(manifest_path.is_file(), f"Missing plugin.json at {manifest_path}")
+class TestPluginPackaging(unittest.TestCase):
+    """Verify Antigravity native packaging and absence of Codex/Claude/macOS artifacts."""
 
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        self.assertEqual(data.get("name"), "unreal-antigravity-bridge")
-        self.assertEqual(data.get("displayName"), "Unreal Engine for Antigravity")
-        self.assertEqual(data.get("version"), "0.1.0-alpha.2")
-        self.assertIn("description", data)
-        self.assertEqual(data.get("license"), "MIT")
-        self.assertEqual(data.get("repository"), "https://github.com/abhishekbruno/unreal-antigravity-bridge")
-        self.assertEqual(data.get("logo"), "assets/logo.svg")
-        self.assertTrue((ROOT / data["logo"]).is_file(), "Referenced logo file does not exist")
+    def test_native_antigravity_bundle_passes_strict_validation(self) -> None:
+        result = validate_plugin_bundle(ROOT)
+        self.assertTrue(result["valid"], msg=f"Errors: {result['errors']}")
+        self.assertEqual(result["warnings"], [], msg=f"Warnings: {result['warnings']}")
+        self.assertEqual(result["name"], "unreal-antigravity-bridge")
 
-        prompts = data.get("suggestedPrompts", [])
-        self.assertIsInstance(prompts, list)
-        self.assertEqual(len(prompts), 3, "Expected exactly 3 suggestedPrompts")
-
-    def test_mcp_config_json_schema(self):
-        mcp_path = ROOT / "mcp_config.json"
-        self.assertTrue(mcp_path.is_file(), f"Missing mcp_config.json at {mcp_path}")
-
-        data = json.loads(mcp_path.read_text(encoding="utf-8"))
-        servers = data.get("mcpServers", {})
-        self.assertIn("unreal-mcp", servers)
-
-        unreal_cfg = servers["unreal-mcp"]
-        url = unreal_cfg.get("url", "")
-        self.assertTrue(url.startswith("http://127.0.0.1:"), f"URL {url} must bind to loopback")
-        self.assertTrue(url.endswith("/mcp"), f"URL {url} must route to /mcp")
-
-    def test_hooks_json_schema(self):
-        hooks_path = ROOT / "hooks.json"
-        self.assertTrue(hooks_path.is_file(), f"Missing hooks.json at {hooks_path}")
-
-        data = json.loads(hooks_path.read_text(encoding="utf-8"))
-        self.assertIn("unreal-session-context", data)
-        session_hook = data["unreal-session-context"]
-        self.assertIn("SessionStart", session_hook)
-        handlers = session_hook["SessionStart"]
-        self.assertIsInstance(handlers, list)
-        self.assertTrue(len(handlers) >= 1)
-
-        handler = handlers[0]
-        self.assertEqual(handler.get("type"), "command")
-        self.assertIn("core/context.py --hook", handler.get("command", ""))
-        self.assertTrue(handler.get("timeout", 0) > 0)
-
-    def test_rules_agents_md_present(self):
-        rules_path = ROOT / "rules/AGENTS.md"
-        self.assertTrue(rules_path.is_file(), f"Missing rules/AGENTS.md at {rules_path}")
-        text = rules_path.read_text(encoding="utf-8")
-        self.assertIn("Unreal Engine Development Rules for Google Antigravity", text)
-
-    def test_absence_of_legacy_artifacts(self):
-        legacy_paths = [
-            ROOT / ".codex-plugin",
-            ROOT / ".agents/plugins/marketplace.json",
-            ROOT / "AGENTS.unreal-codex.md",
-            ROOT / ".mcp.json",
-            ROOT / "mcp.json",
-        ]
-        for p in legacy_paths:
-            self.assertFalse(p.exists(), f"Legacy client artifact must not exist: {p}")
-
-    def test_all_skills_have_valid_frontmatter(self):
-        skills_dir = ROOT / "skills"
-        self.assertTrue(skills_dir.is_dir())
-
-        skill_files = list(skills_dir.glob("*/SKILL.md"))
-        self.assertTrue(len(skill_files) >= 5, f"Expected at least 5 skills, found {len(skill_files)}")
-
-        skill_names = set()
-        for sf in skill_files:
-            text = sf.read_text(encoding="utf-8")
-            match = re.match(r"^---\r?\n(.*?)\r?\n---", text, re.DOTALL)
-            self.assertIsNotNone(match, f"Skill {sf} missing YAML frontmatter")
-
-            frontmatter = match.group(1)
-            name_m = re.search(r"^name:\s*([a-zA-Z0-9_\-]+)", frontmatter, re.M)
-            desc_m = re.search(r"^description:\s*(.+)", frontmatter, re.M)
-
-            self.assertIsNotNone(name_m, f"Skill {sf} missing name")
-            self.assertIsNotNone(desc_m, f"Skill {sf} missing description")
-
-            name = name_m.group(1)
-            self.assertNotIn(name, skill_names, f"Duplicate skill name: {name}")
-            skill_names.add(name)
-
-        expected_skills = {"unreal-mcp", "create-toolset", "unreal-skill", "unreal-game", "unreal-playtest"}
-        self.assertTrue(expected_skills.issubset(skill_names), f"Missing skills: {expected_skills - skill_names}")
-
-    def test_antigravity_cli_validate_passes_strict(self):
-        agy_bin = shutil.which("agy.cmd") or shutil.which("agy.exe") or shutil.which("agy")
-        if not agy_bin:
-            gemini_bin = Path.home() / ".gemini/bin/agy.exe"
-            if gemini_bin.is_file():
-                agy_bin = str(gemini_bin)
-
-        if not agy_bin:
-            self.skipTest("Antigravity CLI (agy) not available on this host")
-
-        res = subprocess.run(
-            [agy_bin, "plugin", "validate", ".", "--strict", "--json"],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            timeout=15,
+    def test_manifest_complies_with_antigravity_naming_and_prompts(self) -> None:
+        manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["$schema"], "https://antigravity.google/schemas/v1/plugin.json")
+        self.assertFalse(
+            manifest["displayName"].lower().startswith(("antigravity", "gemini", "claude", "cursor"))
         )
-        self.assertEqual(res.returncode, 0, f"agy plugin validate failed:\n{res.stdout}\n{res.stderr}")
-        data = json.loads(res.stdout)
-        self.assertEqual(data.get("name"), "unreal-antigravity-bridge")
-        components = data.get("components", {})
-        self.assertEqual(components.get("skills"), 5)
-        self.assertEqual(components.get("hooks"), 1)
-        self.assertEqual(components.get("mcpServers"), 1)
-        self.assertEqual(components.get("rules"), 1)
+        self.assertLessEqual(len(manifest["suggestedPrompts"]), 3)
+        self.assertTrue((ROOT / manifest["logo"]).is_file())
 
+    def test_codex_claude_and_macos_artifacts_removed(self) -> None:
+        forbidden = (
+            ".codex-plugin",
+            ".claude-plugin",
+            ".mcp.json",
+            "mcp.json",
+            "AGENTS.md",
+            "AGENTS.unreal-codex.md",
+            "scripts/validate_macos.py",
+            "scripts/platform_adapter",
+            "scripts/platform_adapter/macos.py",
+            "scripts/mcp_stdio_bridge.py",
+            "core",
+            "adapters",
+            "tests/test_macos_adapter.py",
+            "templates/config.toml.example",
+        )
+        for rel in forbidden:
+            self.assertFalse((ROOT / rel).exists(), f"Forbidden legacy/non-Windows artifact present: {rel}")
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_no_legacy_or_paid_sdk_imports_in_package(self) -> None:
+        forbidden_roots = {"codex", "claude", "openai", "anthropic", "vertexai"}
+        forbidden_dotted = ("google.generativeai", "google.genai")
+        for folder in ("src", "scripts"):
+            for py_path in (ROOT / folder).rglob("*.py"):
+                tree = ast.parse(py_path.read_text(encoding="utf-8-sig"), filename=str(py_path))
+                for node in ast.walk(tree):
+                    modules: list[str] = []
+                    if isinstance(node, ast.Import):
+                        modules = [alias.name.lower() for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        modules = [node.module.lower()]
+                    for mod in modules:
+                        self.assertNotIn(
+                            mod.split(".")[0],
+                            forbidden_roots,
+                            f"{py_path.name} imports forbidden SDK/client: {mod}",
+                        )
+                        self.assertFalse(
+                            mod == forbidden_dotted[0]
+                            or mod.startswith(forbidden_dotted[0] + ".")
+                            or mod == forbidden_dotted[1]
+                            or mod.startswith(forbidden_dotted[1] + "."),
+                            f"{py_path.name} imports paid SDK: {mod}",
+                        )
+
+    def test_no_private_local_paths_or_secrets_in_shipped_sources(self) -> None:
+        forbidden_re = re.compile(r"(D:/newpproject|D:\\\\Users\\\\zone|OPENAI_API_KEY\s*=\s*sk-)")
+        for folder in ("src", "scripts", "skills", "rules", "templates", "benchmarks"):
+            target = ROOT / folder
+            for path in target.rglob("*"):
+                if not path.is_file():
+                    continue
+                content = path.read_text(encoding="utf-8-sig", errors="ignore")
+                self.assertIsNone(
+                    forbidden_re.search(content),
+                    f"Private path or secret pattern leaked in {path.relative_to(ROOT)}",
+                )

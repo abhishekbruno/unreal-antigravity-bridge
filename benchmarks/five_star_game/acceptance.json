@@ -2,7 +2,8 @@
   "benchmark_id": "bench-game-five-star-v1",
   "version": "1.0.0",
   "name": "Five-Star Collection Game Benchmark",
-  "target_engine": "5.8.x",
+  "target_platform": "windows",
+  "target_engine": "5.8+",
   "requirements": [
     {
       "id": "REQ-MOVE",
@@ -66,20 +67,10 @@
     }
   ],
   "verification_results": {
-    "windows_x86_64": {
-      "status": "PASS",
+    "windows_10_11": {
+      "status": "NOT_RUN_PHASE_01",
       "harness_verified": true,
-      "notes": "Verified against Unreal Engine 5.8.4 local test project."
-    },
-    "macos_arm64": {
-      "status": "BLOCKED",
-      "harness_verified": true,
-      "notes": "Harness and specification implemented; live execution blocked pending physical Apple Silicon hardware."
-    },
-    "macos_x86_64": {
-      "status": "BLOCKED",
-      "harness_verified": true,
-      "notes": "Harness and specification implemented; live execution blocked pending physical Intel Mac hardware."
+      "notes": "Offline regression harness verified in ARC 01 Phase 01. Live Windows Unreal Editor 5.8+ acceptance execution is deferred to ARC 01 Phase 02."
     }
   }
 }

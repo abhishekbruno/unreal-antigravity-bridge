@@ -1,69 +1,70 @@
 ---
 name: unreal-game
-description: Create, edit, and develop Unreal Engine 5.8 games from natural-language requests using Google Antigravity. Supports Windows 10/11 and macOS (Apple Silicon & Intel).
+description: Create, edit, and develop Unreal Engine 5.8+ games from natural-language requests on Windows 10 and Windows 11 in Google Antigravity.
 ---
 
-# Unreal Game Development Workflow
+# Unreal Game Development Workflow (Windows)
 
-Treat a user prompt to build or modify a game as authorization to implement the gameplay loop in the selected Unreal Engine 5.8 project. This skill operates identically on **Windows** and **macOS**.
+Treat a user prompt to build or modify a game as authorization to implement the playable loop in the selected Windows Unreal Engine 5.8+ project.
 
 ## 1. Verify Active Editor and Project Connection
 
-Before mutating any project assets, verify that the Unreal Editor is open and listening to the correct project:
+Before mutating any project assets, verify that `UnrealEditor.exe` is open and serving the intended `.uproject` over loopback MCP:
 
-```bash
-# Connect and verify the active editor session
-python scripts/editor_lifecycle.py status --project "/path/to/Game.uproject"
+```powershell
+python scripts/editor_lifecycle.py status --project "C:\Path\To\Game.uproject"
 ```
 
-If the editor is not yet running:
-```bash
-# Check prerequisites and launch the editor
-python scripts/editor_lifecycle.py doctor --project "/path/to/Game.uproject"
-python scripts/editor_lifecycle.py launch --project "/path/to/Game.uproject"
+If no editor is running yet:
+
+```powershell
+python scripts/editor_lifecycle.py doctor --project "C:\Path\To\Game.uproject" --engine "C:\Program Files\Epic Games\UE_5.8"
+python scripts/editor_lifecycle.py launch --project "C:\Path\To\Game.uproject"
 ```
 
-## 2. Retrieve Project Intelligence and Existing Context
+## 2. Retrieve Project Intelligence and Context
 
-Avoid expensive whole-editor rescans by utilizing the persistent SQLite project index:
+Prefer the local SQLite + FTS5 project index and compact digests over whole-editor rescans:
 
-```bash
+```powershell
+# Index project assets, actors, and Blueprints locally
+python scripts/project_index.py --project "C:\Path\To\Game.uproject" --engine "C:\Program Files\Epic Games\UE_5.8" --db data\project_index.sqlite
+
 # Generate compact project context digest (~1,400 tokens)
-python scripts/generate_project_digest.py --db data/project_index.sqlite
+python scripts/generate_project_digest.py --db data\project_index.sqlite --output reports\project_digest.md
 
 # Search for reusable gameplay assets (characters, meshes, sounds)
-python scripts/query_project_index.py --search "Character"
-python scripts/query_project_index.py --class "StaticMesh"
+python scripts/query_project_index.py --db data\project_index.sqlite --query "Character"
+python scripts/query_project_index.py --db data\project_index.sqlite --type "StaticMesh"
 ```
 
 ## 3. Plan Gameplay Implementation
 
-Break the request into a playable loop and an observable success condition:
-- **Player Input & Pawn:** Movement (WASD/Thumbstick), camera control, jumping.
-- **Spawn Point & Level:** Place `PlayerStart` in a safe, grounded location.
-- **Objectives & Collectibles:** Actors with trigger collision volumes, pickup counters, and UI bindings.
-- **Feedback & UI:** On-screen HUD, score counters, gate animations or visibility toggles.
-- **Win / Fail Condition:** Specific observable state triggered upon goal completion.
-- **Restart Path:** State reset or level reload without restarting the editor.
+Design a playable loop with observable pass criteria:
+- **Player Input & Pawn:** Movement, camera control, and action bindings.
+- **Spawn Point & Level:** Place `PlayerStart` safely grounded in the level.
+- **Objectives & Collectibles:** Actors with trigger collision volumes, state counters, and UI/feedback.
+- **Win / Fail & Restart Path:** Clear observable completion state and level reset without editor restart.
 
 ## 4. Execute Authorized Asset Mutations
 
-- Always author new content inside the project's `/Game/` directory (e.g. `/Game/Gameplay/`, `/Game/Maps/`).
-- Never overwrite or modify engine template assets under `/Engine/`.
-- If modifying an existing level, verify the blast radius first:
-  ```bash
-  python scripts/project_dependencies.py --project "/path/to/Game.uproject" --impact "/Game/Maps/MainLevel"
+- Keep authored assets under `/Game/` (e.g., `/Game/Gameplay/`, `/Game/Maps/`). Never mutate `/Engine/` templates.
+- Analyze asset blast radius before modifying shared levels or Blueprints:
+  ```powershell
+  python scripts/project_dependencies.py --project "C:\Path\To\Game.uproject" --engine "C:\Program Files\Epic Games\UE_5.8" --asset "/Game/Maps/MainLevel" --impact
   ```
-- Spawn actors, configure component transforms, and assign meshes using native MCP toolsets (`ActorTools`, `LevelEditorTools`).
-- Save touched packages promptly after verification.
+- Validate declarative Blueprint specifications cleanly before guarded creation:
+  ```powershell
+  python scripts/blueprint_mutation.py --mode dry-run --cube
+  ```
+- Use `EditorStateGuard`, `LevelTransaction`, and `AutoSaveManager` to protect unsaved work and verify disk persistence.
 
 ## 5. Verify and Playtest
 
-After authoring gameplay:
-1. Verify actor properties using `ObjectTools.get_properties`.
-2. Compile touched Blueprints or verify Blueprint graphs via `scripts/blueprint_parser.py`.
-3. Launch Play-In-Editor using the `unreal-playtest` skill:
-   ```bash
-   python scripts/playtest.py run --project "/path/to/Game.uproject" --seconds 10
+1. Inspect live actor/object properties via native MCP toolsets (`ObjectTools`, `ActorTools`, `SceneTools`).
+2. Verify Blueprint compilation and asset persistence via `unreal_antigravity_bridge.blueprint.verify` and `unreal_antigravity_bridge.blueprint.parser`.
+3. Run bounded Play-In-Editor testing (`unreal-playtest` skill):
+   ```powershell
+   python scripts/playtest.py run --project "C:\Path\To\Game.uproject" --duration 10
    ```
-4. Report observable outcomes: player controls, active level, pickup verification, and playtest logs.
+4. Report exact observed outcomes, asset paths, and log verification evidence.

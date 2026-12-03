@@ -1,39 +1,40 @@
 # Changelog
 
-All notable changes to **Unreal Engine for Antigravity** will be documented in this file.
+All notable changes to **Unreal Antigravity Bridge** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.0-alpha.2] - 2026-11-24
+## [0.1.0] - 2026-12-03
 
 ### Added
-- Native Google Antigravity plugin packaging (`plugin.json`) with vector logo (`assets/logo.svg`) and interactive suggested prompts.
-- Native Streamable HTTP MCP configuration (`mcp_config.json`) targeting `http://127.0.0.1:8000/mcp`.
-- Native lifecycle hooks (`hooks.json`) implementing the Antigravity `SessionStart` contract with `injectSteps` and `systemMessage`.
-- Antigravity developer rules in `rules/AGENTS.md`.
-- Stdio MCP bridge (`scripts/mcp_stdio_bridge.py`) for environments requiring stdio child process transport.
-- Antigravity CLI detection (`resolve_client_binary("agy")` / `resolve_agy_binary()`) in Windows and macOS platform adapters.
-- Comprehensive user guides: `docs/guides/INSTALLATION.md`, `docs/guides/MCP_CONFIGURATION.md`, `docs/guides/SKILL_USAGE.md`, and `docs/guides/TROUBLESHOOTING.md`.
-- Integration specification (`docs/architecture/ANTIGRAVITY_INTEGRATION_SPEC.md`).
-- Automated tests for `agy plugin validate . --strict`, hook execution, stdio bridge error handling, and Antigravity binary resolution (expanded suite to 155 unit tests).
+- Windows 10/11-exclusive package architecture under `src/unreal_antigravity_bridge/` (`windows/`, `mcp/`, `antigravity/`, `project/`, `intelligence/`, `blueprint/`, `automation/`, `optimization/`), shared `errors.py`, and `locking.py`.
+- Fail-closed, read-only stdio MCP `InspectionGateway` (`src/unreal_antigravity_bridge/mcp/inspection_gateway.py` and `scripts/inspection_gateway.py`) enforcing allowlisted read/meta tools (`READ_TOOLS`, `META_TOOLS`), per-call project identity checks, and loopback-only endpoints.
+- Official Antigravity plugin packaging (`plugin.json`, `mcp_config.json`, `hooks.json` with `SessionStart` and loopback `PreToolUse` guards, `rules/AGENTS.md`, `rules/unreal-windows-safety.md`, `rules/zero-cost.md`, and 5 Windows-adapted skills).
+- Phase 01 non-mutating optimization boundary contracts (`windows-optimizer`, `windows-memory`, `windows-storage`, `windows-network`, `windows-performance`) gated behind `OptimizationNotImplementedError` and `CRITICAL_WINDOWS_PROCESSES`.
+- Project creation (`create_project`), `LauncherInstalled.dat` and `HKCU` Registry engine discovery, bundled `~/.gemini/bin/agy.exe` detection, and strict bundle validator (`scripts/validate_plugin.py`).
+- Branch consolidation on `integration/unified-main` preserving upstream git commit history and tags (`v0.1.0-alpha.1`, `v0.1.0-alpha.2`) via an audited `ours` merge (`9d5e77c`) over legacy `origin/main` (`a601d85`), bringing the offline regression suite to 246 tests.
 
 ### Changed
-- Refactored `scripts/install.py` to be a native Antigravity plugin installer with `--global` and local workspace support.
-- Modernized `scripts/doctor.py` to prioritize Google Antigravity CLI and validate native `mcp_config.json` registrations.
-- Updated `core/context.py` to support `--hook` execution mode reading JSON metadata on stdin.
+- Tightened Windows TCP port ownership inspection (`inspect_port_owner`) to reject wildcard/non-loopback bindings (`SecurityViolationError`) and restored runtime property error resilience in `intelligence/inspector.py`.
+- Updated `merge_antigravity_mcp()` to preserve configured command gateways (custom `variables`, `disabled` state, `args`, sibling servers) byte-for-byte on reinstall while upgrading insecure legacy direct-HTTP entries with backups.
+- Updated CI (`.github/workflows/ci.yml`) to `workflow_dispatch` on `[self-hosted, Windows]` in compliance with `rules/zero-cost.md`.
 
 ### Removed
-- Removed legacy OpenAI Codex packaging directory `.codex-plugin/`.
-- Removed legacy marketplace catalog `.agents/plugins/marketplace.json`.
-- Removed legacy prompt file `AGENTS.unreal-codex.md`.
-- Removed duplicate legacy manifests `.mcp.json` and `mcp.json`.
-- Removed required runtime dependencies on OpenAI Codex or Claude Code.
+- Consolidated duplicate `core/`, `adapters/`, and legacy `scripts/platform_adapter/` packages into `src/unreal_antigravity_bridge/`.
+- Removed macOS/Linux adapters (`macos.py`, `validate_macos.py`, `test_macos_adapter.py`), OpenAI Codex / Claude Code client bindings (`.codex-plugin/`, `.claude-plugin/`, `config.toml.example`), and the unguarded `scripts/mcp_stdio_bridge.py` forwarder.
 
-## [0.1.0-alpha.1] - 2026-11-24
+---
+
+## [0.1.0-alpha.2] - 2026-11-24 (Legacy `origin/main` History Preserved)
 
 ### Added
-- Initial standalone repository `unreal-antigravity-bridge`.
-- Client-independent Unreal Engineering Core (`core/session.py`, `core/transport.py`, `core/context.py`, `core/indexing/`, `core/intelligence/`, `core/blueprint/`).
-- Automated unit test suite with 148 passing tests.
-- Comprehensive source repository audit and capability matrix.
+- Initial native Google Antigravity plugin packaging (`plugin.json`), logo (`assets/logo.svg`), Streamable HTTP MCP config, `SessionStart` hook contract, developer guides, and `155` unit tests on legacy `origin/main` (`a601d85`).
+
+### Removed
+- Removed legacy `.codex-plugin/`, `.agents/plugins/marketplace.json`, and `AGENTS.unreal-codex.md` on legacy `origin/main`.
+
+## [0.1.0-alpha.1] - 2026-11-24 (Legacy `origin/main` History Preserved)
+
+### Added
+- Initial client-independent engineering core and `148` baseline unit tests on legacy `origin/main` (`76fb593`).
