@@ -54,10 +54,9 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((staged / "scripts" / "antigravity_hook.py").is_file())
 
         mcp_cfg = json.loads((self.root / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
-        self.assertEqual(
-            mcp_cfg["mcpServers"]["unreal-mcp"]["serverUrl"],
-            "http://127.0.0.1:8000/mcp",
-        )
+        self.assertNotIn("serverUrl", mcp_cfg["mcpServers"]["unreal-mcp"])
+        self.assertTrue(mcp_cfg["mcpServers"]["unreal-mcp"]["disabled"])
+        self.assertIn("inspection_gateway.py", mcp_cfg["mcpServers"]["unreal-mcp"]["args"][0])
 
         # Re-run must be idempotent
         self.run_install(8000)
@@ -85,10 +84,9 @@ class InstallTests(unittest.TestCase):
 
         cfg = json.loads((agents_dir / "mcp_config.json").read_text(encoding="utf-8"))
         self.assertIn("context7", cfg["mcpServers"])
-        self.assertEqual(
-            cfg["mcpServers"]["unreal-mcp"]["serverUrl"],
-            "http://127.0.0.1:8234/mcp",
-        )
+        self.assertNotIn("serverUrl", cfg["mcpServers"]["unreal-mcp"])
+        self.assertTrue(cfg["mcpServers"]["unreal-mcp"]["disabled"])
+        self.assertTrue(list(agents_dir.glob("mcp_config.json.backup-*")))
         self.assertTrue(
             (self.root / "AGENTS.md").read_text(encoding="utf-8").startswith("Custom studio rules.")
         )
@@ -97,7 +95,25 @@ class InstallTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        self.assertEqual(
-            staged_mcp["mcpServers"]["unreal-mcp"]["serverUrl"],
-            "http://127.0.0.1:8234/mcp",
+        self.assertNotIn("serverUrl", staged_mcp["mcpServers"]["unreal-mcp"])
+        self.assertEqual(staged_mcp["mcpServers"]["unreal-mcp"]["command"], "python")
+        self.assertEqual(len(staged_mcp["mcpServers"]["unreal-mcp"]["variables"]), 3)
+
+    def test_autostart_updates_existing_ini_preserving_unrelated_keys(self) -> None:
+        ini = self.root / "Saved" / "Config" / "WindowsEditor" / "EditorPerProjectUserSettings.ini"
+        ini.parent.mkdir(parents=True)
+        ini.write_text(
+            "[OtherSection]\nKeepMe=true\n\n"
+            "[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]\n"
+            "bEnableToolSearch=False\n"
+            "bAutoStartServer=False\n"
+            "ServerPortNumber=9999\n",
+            encoding="utf-8",
         )
+        installer.enable_autostart(self.root, 8456)
+        updated = ini.read_text(encoding="utf-8")
+        self.assertIn("KeepMe=true", updated)
+        self.assertIn("bEnableToolSearch=False", updated)
+        self.assertIn("bAutoStartServer=True", updated)
+        self.assertIn("ServerPortNumber=8456", updated)
+        self.assertIn("ServerUrlPath=/mcp", updated)

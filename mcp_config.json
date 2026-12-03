@@ -1,8 +1,19 @@
 {
   "mcpServers": {
     "unreal-mcp": {
-      "serverUrl": "http://127.0.0.1:8000/mcp",
-      "timeoutSeconds": 180
+      "command": "python",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/inspection_gateway.py",
+        "--project", "${UNREAL_PROJECT}",
+        "--engine", "${UNREAL_ENGINE}",
+        "--endpoint", "${UNREAL_ENDPOINT}"
+      ],
+      "timeoutSeconds": 180,
+      "variables": [
+        {"name": "UNREAL_PROJECT", "title": "Absolute .uproject path", "description": "The existing disposable project to inspect."},
+        {"name": "UNREAL_ENGINE", "title": "Unreal Engine root", "description": "The installed engine containing Engine/Build/Build.version."},
+        {"name": "UNREAL_ENDPOINT", "title": "Verified loopback MCP endpoint", "description": "Discover the endpoint from the intended editor logs; do not assume port 8000."}
+      ]
     }
   }
 }

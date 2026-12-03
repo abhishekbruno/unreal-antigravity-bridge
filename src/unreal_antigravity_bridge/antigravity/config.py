@@ -62,6 +62,19 @@ def matching_mcp_servers(document: dict[str, Any], endpoint: str) -> list[str]:
         if not isinstance(settings, dict):
             continue
         url_val = settings.get("serverUrl") or settings.get("url") or ""
+        args = settings.get("args")
+        if (
+            not url_val
+            and settings.get("command")
+            and isinstance(args, list)
+            and args
+            and isinstance(args[0], str)
+            and Path(args[0]).name == "inspection_gateway.py"
+            and args.count("--endpoint") == 1
+        ):
+            index = args.index("--endpoint") + 1
+            if index < len(args) and isinstance(args[index], str):
+                url_val = args[index]
         try:
             if _endpoint_key(str(url_val)) == target_key:
                 matches.append(name)
@@ -231,13 +244,34 @@ def validate_plugin_bundle(plugin_dir: Path) -> dict[str, Any]:
                         except ValueError as exc:
                             errors.append(f"mcpServers.{sname} endpoint error: {exc}")
                     for bad_key in ("type", "tool_timeout_sec", "extensions", "httpUrl"):
-                        if bad_key in cfg and bad_key != "type":
+                        if bad_key in cfg:
                             errors.append(f"Unsupported MCP config key {bad_key!r} in {sname}")
         except (OSError, ValueError) as exc:
             errors.append(f"Invalid mcp_config.json: {exc}")
 
     # Validate hooks.json at plugin root
     hooks_path = root / "hooks.json"
+    allowed_handler_keys = frozenset({"type", "command", "timeout"})
+
+    def _validate_handler(handler: Any, label: str) -> None:
+        if not isinstance(handler, dict) or not handler.get("command"):
+            errors.append(f"{label} handlers must define 'command'")
+            return
+        unknown_keys = sorted(set(handler) - allowed_handler_keys)
+        if unknown_keys:
+            errors.append(f"{label} contains unsupported handler keys: {unknown_keys}")
+        htype = handler.get("type", "command")
+        if htype != "command":
+            errors.append(f"{label} handler type must be 'command', got {htype!r}")
+        if "timeout" in handler and (
+            not isinstance(handler["timeout"], int)
+            or isinstance(handler["timeout"], bool)
+            or handler["timeout"] < 1
+        ):
+            errors.append(f"{label} handler timeout must be a positive integer")
+        if "${CLAUDE_PLUGIN_ROOT}" in str(handler.get("command")):
+            errors.append(f"{label} command uses unsupported CLAUDE_PLUGIN_ROOT")
+
     if hooks_path.is_file():
         try:
             hooks_data = json.loads(hooks_path.read_text(encoding="utf-8-sig"))
@@ -265,16 +299,12 @@ def validate_plugin_bundle(plugin_dir: Path) -> dict[str, Any]:
                                     errors.append(
                                         f"{hook_name}.{event_name} entries must contain 'matcher' and 'hooks'"
                                     )
+                                else:
+                                    for handler in group["hooks"]:
+                                        _validate_handler(handler, f"{hook_name}.{event_name}")
                         else:
                             for handler in entries:
-                                if not isinstance(handler, dict) or not handler.get("command"):
-                                    errors.append(
-                                        f"{hook_name}.{event_name} flat handlers must define 'command'"
-                                    )
-                                elif "${CLAUDE_PLUGIN_ROOT}" in str(handler.get("command")):
-                                    errors.append(
-                                        f"{hook_name}.{event_name} command uses unsupported CLAUDE_PLUGIN_ROOT"
-                                    )
+                                _validate_handler(handler, f"{hook_name}.{event_name}")
         except (OSError, ValueError) as exc:
             errors.append(f"Invalid hooks.json: {exc}")
 

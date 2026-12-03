@@ -268,6 +268,10 @@ class WindowsPlatformAdapter:
                 path = Path(found)
                 return path.resolve() if os.name == "nt" else path
 
+        bundled = Path.home() / ".gemini" / "bin" / "agy.exe"
+        if bundled.is_file():
+            return bundled.resolve()
+
         localappdata = os.environ.get("LOCALAPPDATA")
         if localappdata:
             for rel in ("Programs/Antigravity/bin/agy.cmd", "Programs/Antigravity/agy.exe"):

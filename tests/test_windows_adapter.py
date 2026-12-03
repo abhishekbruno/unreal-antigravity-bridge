@@ -109,6 +109,12 @@ class TestWindowsAdapter(unittest.TestCase):
             found = self.adapter.resolve_antigravity_cli()
             self.assertIsNotNone(found)
 
+    def test_resolve_editor_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            engine = Path(tmpdir) / "UE_5.8"
+            exe = self.adapter.resolve_editor_executable(engine)
+            self.assertEqual(exe, engine.resolve() / "Engine" / "Binaries" / "Win64" / "UnrealEditor.exe")
+
     def test_inspect_port_owner_loopback_and_wildcard_rejection(self) -> None:
         mock_netstat = "  TCP    127.0.0.1:8000         0.0.0.0:0              LISTENING       12345\r\n"
         with patch("subprocess.check_output", return_value=mock_netstat):

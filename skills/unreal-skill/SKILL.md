@@ -60,10 +60,8 @@ import unreal
 
 from toolset_registry.agent_skill import agent_skill
 
-_INSTRUCTIONS = (
-    'Do X before Y, because Z.\n'
-    'Always verify the result after performing the operation.\n'
-)
+_INSTRUCTIONS = "Do X before Y, because Z.\nAlways verify the result after performing the operation.\n"
+
 
 @agent_skill
 class MySkill(unreal.AgentSkill):

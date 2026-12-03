@@ -105,6 +105,29 @@ class TestAntigravityIntegration(unittest.TestCase):
             self.assertIn("must not contain YAML frontmatter", joined)
             self.assertIn("CLAUDE_PLUGIN_ROOT", joined)
 
+    def test_validate_plugin_bundle_rejects_undocumented_hook_handler_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "plugin.json").write_text(json.dumps({"name": "sample-plugin"}), encoding="utf-8")
+            (root / "hooks.json").write_text(
+                json.dumps(
+                    {
+                        "h": {
+                            "PreToolUse": [
+                                {
+                                    "matcher": "run_command",
+                                    "hooks": [{"command": "python ok.py", "description": "invalid"}],
+                                }
+                            ]
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = validate_plugin_bundle(root)
+            self.assertFalse(res["valid"])
+            self.assertTrue(any("unsupported handler keys" in e for e in res["errors"]))
+
     def test_discover_antigravity_mcp_configs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             proj = Path(tmpdir) / "proj"

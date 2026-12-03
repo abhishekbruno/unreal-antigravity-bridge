@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import socket
 import subprocess
 import sys
@@ -50,10 +49,11 @@ def check_engine(engine: Path) -> dict[str, Any]:
 
 
 def resolve_agy_bin() -> str | None:
-    """Optionally locate Antigravity CLI ``agy`` on Windows PATH without requiring it."""
-    if sys.platform == "win32":
-        return shutil.which("agy.cmd") or shutil.which("agy.exe") or shutil.which("agy")
-    return shutil.which("agy")
+    """Locate the optional CLI using the shared Windows installation discovery."""
+    from unreal_antigravity_bridge.windows.adapter import WindowsPlatformAdapter
+
+    executable = WindowsPlatformAdapter().resolve_antigravity_cli()
+    return str(executable) if executable else None
 
 
 def result_code(checks: list[dict[str, Any]]) -> int:

@@ -99,7 +99,9 @@ def install_plugin_files(project_dir: Path, port: int, bundle: Path | None = Non
         payload = src_file.read_text(encoding="utf-8")
         if name == "mcp_config.json":
             data = json.loads(payload)
-            data["mcpServers"]["unreal-mcp"]["serverUrl"] = f"http://127.0.0.1:{port}/mcp"
+            server = data["mcpServers"]["unreal-mcp"]
+            if "command" not in server:
+                server["serverUrl"] = f"http://127.0.0.1:{port}/mcp"
             payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
         write_text_if_changed(dst / name, payload)
 
@@ -108,16 +110,20 @@ def install_plugin_files(project_dir: Path, port: int, bundle: Path | None = Non
         if src_dir.is_dir():
             shutil.copytree(src_dir, dst / folder, dirs_exist_ok=True)
 
-    hook_script = src_bundle / "scripts" / "antigravity_hook.py"
-    if hook_script.is_file():
-        dst_scripts = dst / "scripts"
-        dst_scripts.mkdir(parents=True, exist_ok=True)
-        write_text_if_changed(dst_scripts / "antigravity_hook.py", hook_script.read_text(encoding="utf-8"))
+    for script_name in ("antigravity_hook.py", "inspection_gateway.py"):
+        script = src_bundle / "scripts" / script_name
+        if script.is_file():
+            write_text_if_changed(dst / "scripts" / script_name, script.read_text(encoding="utf-8"))
 
     # Also copy src/ package if present so standalone staged hook/CLI execution resolves cleanly
     src_pkg = src_bundle / "src" / "unreal_antigravity_bridge"
     if src_pkg.is_dir():
-        shutil.copytree(src_pkg, dst / "src" / "unreal_antigravity_bridge", dirs_exist_ok=True)
+        shutil.copytree(
+            src_pkg,
+            dst / "src" / "unreal_antigravity_bridge",
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
 
     return dst
 
@@ -127,6 +133,36 @@ def merge_antigravity_mcp(project_dir: Path, port: int) -> None:
     cfg_path = project_dir / ".agents" / "mcp_config.json"
     endpoint = f"http://127.0.0.1:{port}/mcp"
     existing = cfg_path.read_text(encoding="utf-8-sig") if cfg_path.exists() else ""
+    staged = project_dir / ".agents" / "plugins" / PLUGIN_NAME
+    staged_config = staged / "mcp_config.json"
+    if staged_config.is_file():
+        server = json.loads(staged_config.read_text(encoding="utf-8"))["mcpServers"]["unreal-mcp"]
+        if "command" in server:
+            data = json.loads(existing) if existing.strip() else {}
+            servers = data.setdefault("mcpServers", {})
+            if not isinstance(servers, dict):
+                raise ValueError("mcpServers must be an object")
+            current = servers.get("unreal-mcp")
+            if (
+                isinstance(current, dict)
+                and isinstance(current.get("command"), str)
+                and current["command"].strip()
+            ):
+                # Preserve existing configured command gateways (variables, disabled state, args, formatting) byte-for-byte.
+                return
+            # Workspace registrations cannot expand PLUGIN_ROOT. Keep them off
+            # until the operator supplies the intended project and engine.
+            server["args"] = [
+                arg.replace("${PLUGIN_ROOT}", str(staged.resolve())) for arg in server.get("args", [])
+            ]
+            server["disabled"] = True
+            servers["unreal-mcp"] = server
+            updated = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            if existing.strip() and existing != updated:
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+                shutil.copy2(cfg_path, cfg_path.with_name(cfg_path.name + f".backup-{stamp}"))
+            write_text_if_changed(cfg_path, updated)
+            return
     if existing.strip():
         data = json.loads(existing)
         servers = data.setdefault("mcpServers", {})

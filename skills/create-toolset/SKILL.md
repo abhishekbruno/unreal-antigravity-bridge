@@ -328,6 +328,7 @@ Registration is never automatic. Add the toolset class to the plugin's registrat
 def register_toolsets():
     unreal.ToolsetRegistry.register_toolset_class(MyToolset)
 
+
 def unregister_toolsets():
     unreal.ToolsetRegistry.unregister_toolset_class(MyToolset)
 ```

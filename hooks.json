@@ -3,8 +3,9 @@
     "enabled": true,
     "SessionStart": [
       {
+        "type": "command",
         "command": "python scripts/antigravity_hook.py session-start",
-        "description": "Detect Windows Unreal Engine project roots and remind Antigravity to verify loopback MCP."
+        "timeout": 10
       }
     ],
     "PreToolUse": [
@@ -12,8 +13,9 @@
         "matcher": "^run_command$",
         "hooks": [
           {
+            "type": "command",
             "command": "python scripts/antigravity_hook.py pre-tool-use",
-            "description": "Block non-loopback --endpoint flags when invoking Unreal MCP CLI tools."
+            "timeout": 10
           }
         ]
       }
