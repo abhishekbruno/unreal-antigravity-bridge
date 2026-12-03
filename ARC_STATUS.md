@@ -1,8 +1,8 @@
 # ARC Status — Unreal Antigravity Bridge
 
 - **Current Arc:** ARC 01
-- **Current Branch:** `integration/unified-main` (reconciled `arc/01-live-verification` `27e834f` + `origin/main` `a601d85` via audited merge `9d5e77c`)
-- **Phase 01 / Stabilization / Consolidation Status:** **COMPLETE — Offline, Security & Architecture Verification Passed** (`246` mocked/local tests passed; live UE 5.8+ & Antigravity host acceptance explicitly pending runtime execution)
+- **Current Branch:** `arc/01-runtime-certification` (branched from synchronized `main` at `da9b9f8`, PR #1 merge of `integration/unified-main` `a9e45a3` into `a601d85`)
+- **Phase 01 / Stabilization / Consolidation Status:** **MERGED TO `main` — Runtime Certification Gate Open** (`246` mocked/local tests verified on `arc/01-runtime-certification`; live UE 5.8+ & Antigravity host acceptance pending runtime execution)
 - **Version:** `0.1.0`
 - **Target Platform:** Windows 10 & Windows 11 (`x86_64` / `arm64`) exclusively
 - **Updated:** 2026-12-03
@@ -14,6 +14,7 @@
 | Criterion | Status | Evidence |
 | :--- | :--- | :--- |
 | Unrelated-history reconciliation (`origin/main` + `arc/*`) | **COMPLETE** | `9d5e77c` preserves `v0.1.0-alpha.1` (`76fb593`), `v0.1.0-alpha.2` (`a601d85`), `462d4a9`, and `27e834f` without rewriting published commits or retaining duplicate cores |
+| PR #1 merge & local branch synchronization | **COMPLETE** | PR #1 merged `integration/unified-main` (`a9e45a3`) into `origin/main` (`da9b9f8`); local `main` fast-forwarded (`462d4a9..da9b9f8`) cleanly and `arc/01-runtime-certification` created |
 | Upstream functional parity & legacy attribution | **COMPLETE** | [FUNCTIONAL_PARITY.md](FUNCTIONAL_PARITY.md), [SOURCE_AUDIT.md](SOURCE_AUDIT.md), [CHANGELOG.md](CHANGELOG.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 | Windows-exclusive platform & `agy.exe` discovery | **COMPLETE** | `Darwin`/`Linux` raise `PlatformNotSupportedError`; bundled `~/.gemini/bin/agy.exe` + `PATH` precedence verified ([test_bundled_cli.py](tests/test_bundled_cli.py)) |
 | Fail-closed `InspectionGateway` & reinstall guard | **COMPLETE** | Read-only allowlist (`READ_TOOLS`, `META_TOOLS`), per-call 2FA identity, loopback enforcement, and byte-for-byte reinstall preservation ([test_inspection_gateway.py](tests/test_inspection_gateway.py), [test_gateway_install.py](tests/test_gateway_install.py)) |
@@ -28,4 +29,4 @@
 
 - **Live Unreal Editor (`5.8` / `5.9` on Windows 10/11):** **NOT EXECUTED** (`@pytest.mark.live_unreal` — physical UE Editor process not launched in offline verification environment).
 - **Live Antigravity Runtime (`App` / `IDE` / `agy` CLI):** **NOT EXECUTED** (`@pytest.mark.live_antigravity` — live Antigravity plugin/hook host execution pending target workstation run).
-- **Remote Push / Merge to `main`:** Held local on `integration/unified-main` per safety policy (no remote push, overwrite, or auto-merge).
+- **Remote Sync & Branch Posture:** PR #1 merged into `origin/main` (`da9b9f8`); local `main` fast-forwarded to `da9b9f8` and `arc/01-runtime-certification` kept local without automatic push per policy.
