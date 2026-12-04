@@ -60,6 +60,18 @@ def test_read_checks_identity_on_every_call():
     assert session.client.call.call_count == 2
 
 
+def test_mutation_requires_operator_plan_and_uses_its_dispatch():
+    bridge, session = gateway()
+    plan = Mock()
+    plan.execute.return_value = {"content": []}
+    bridge.mutation_plan = plan
+    message = request("editor_toolset.toolsets.scene.SceneTools", "add_to_scene_from_asset")
+    result = bridge.handle(message)
+    assert result["result"] == {"content": []}
+    plan.execute.assert_called_once_with(session, message["params"]["arguments"])
+    session.client.call.assert_not_called()
+
+
 def test_changed_editor_identity_stops_forwarding():
     bridge, session = gateway()
     session.verify_identity.side_effect = IdentityVerificationError("wrong project")

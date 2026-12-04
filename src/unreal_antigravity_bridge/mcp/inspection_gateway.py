@@ -1,7 +1,7 @@
 """Fail-closed, read-only stdio gateway to a selected native Unreal MCP editor.
 
-This gateway deliberately cannot grant mutation permissions. It exposes a small
-audited inspection surface; unknown tools and generic execution are denied.
+This gateway cannot grant its own mutation permissions. It exposes an audited
+inspection surface and optional operator-approved exact scene operations.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from typing import Any
 
 from unreal_antigravity_bridge.errors import MCPError
 from unreal_antigravity_bridge.mcp.client import Client, validate_endpoint
+from unreal_antigravity_bridge.mcp.mutation_plan import MutationPlan
 from unreal_antigravity_bridge.mcp.session import UnrealSession
 
 READ_TOOLS = {
@@ -37,11 +38,18 @@ MAX_LINE = 1024 * 1024
 class InspectionGateway:
     """Terminate the client session and forward only identity-verified reads."""
 
-    def __init__(self, session: UnrealSession, project: Path | str, engine: Path | str):
+    def __init__(
+        self,
+        session: UnrealSession,
+        project: Path | str,
+        engine: Path | str,
+        mutation_plan: MutationPlan | None = None,
+    ):
         self.session = session
         self.project = Path(project).resolve()
         self.engine = Path(engine).resolve()
         self.initialized = False
+        self.mutation_plan = mutation_plan
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         """Return a JSON-RPC response, or no response for a notification."""
@@ -78,7 +86,11 @@ class InspectionGateway:
                     "protocolVersion": protocol,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "unreal-inspection-gateway", "version": "0.1.0"},
-                    "instructions": "Read-only Unreal inspection. Mutations and generic execution are disabled.",
+                    "instructions": (
+                        "Unreal inspection with operator-approved exact scene operations; no generic execution."
+                        if self.mutation_plan
+                        else "Read-only Unreal inspection. Mutations and generic execution are disabled."
+                    ),
                 }
             elif not self.initialized:
                 return error(-32000, "Initialize the gateway first")
@@ -103,7 +115,9 @@ class InspectionGateway:
                         and isinstance(tool, str)
                         and tool in READ_TOOLS.get(toolset, set())
                     )
-                if not allowed:
+                if not allowed and name == "call_tool" and self.mutation_plan is not None:
+                    result = self.mutation_plan.execute(self.session, arguments)
+                elif not allowed:
                     result = {
                         "isError": True,
                         "content": [{"type": "text", "text": "Read-only gateway: capability denied"}],
@@ -114,7 +128,7 @@ class InspectionGateway:
             else:
                 return error(-32601, "Method not supported by inspection gateway")
             return {"jsonrpc": "2.0", "id": request_id, "result": result}
-        except (MCPError, ValueError, OSError, KeyError, TypeError):
+        except (MCPError, ValueError, OSError, KeyError, TypeError, RuntimeError):
             # Do not expose editor logs, paths, arguments or credentials in errors.
             failure = {
                 "isError": True,
@@ -136,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--engine", required=True, type=Path)
     parser.add_argument("--endpoint", required=True)
+    parser.add_argument("--approved-plan", type=Path)
+    parser.add_argument("--approved-sha256")
     args = parser.parse_args(argv)
     if not args.project.is_file() or args.project.suffix.lower() != ".uproject":
         parser.error("An existing .uproject file is required")
@@ -145,8 +161,16 @@ def main(argv: list[str] | None = None) -> int:
         validate_endpoint(args.endpoint)
     except ValueError as exc:
         parser.error(str(exc))
+    if bool(args.approved_plan) != bool(args.approved_sha256):
+        parser.error("Supply both --approved-plan and --approved-sha256")
+    plan = None
+    if args.approved_plan:
+        try:
+            plan = MutationPlan(args.approved_plan, args.approved_sha256, args.project, args.engine)
+        except (MCPError, OSError, ValueError, TypeError, KeyError) as exc:
+            parser.error(str(exc))
     gateway = InspectionGateway(
-        UnrealSession(args.endpoint, timeout=30, auto_save=False), args.project, args.engine
+        UnrealSession(args.endpoint, timeout=30, auto_save=False), args.project, args.engine, plan
     )
     while True:
         line = sys.stdin.buffer.readline(MAX_LINE + 1)
