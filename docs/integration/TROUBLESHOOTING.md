@@ -50,7 +50,13 @@ ListenerOverrides=(Port=8000,BindAddress="127.0.0.1")
    python scripts/validate_plugin.py --strict
    ```
 2. Verify `python` is on Windows `PATH` (`where.exe python`) and `hooks.json` remains at plugin root (`hooks.json`, not `hooks/hooks.json`).
-3. Ensure `mcp_config.json` uses `"serverUrl"` (`http://127.0.0.1:<port>/mcp`) without unsupported keys or plaintext secrets.
+3. Keep the shipped `command` + `args` stdio gateway configuration. Supply
+   `UNREAL_PROJECT`, `UNREAL_ENGINE`, and `UNREAL_ENDPOINT` in native plugin settings.
+   Do not substitute a direct `serverUrl`; it bypasses the inspection gateway.
+4. A staged `.agents/plugins` directory is not proof of native plugin installation.
+   If installation fails during the destination rename with `Access is denied`,
+   record the failure and inspect permissions/locks without changing security
+   controls. Native activation remains pending; see [runtime checkpoint](RUNTIME_CHECKPOINT.md).
 
 ---
 

@@ -2,10 +2,12 @@
 
 - **Current Arc:** ARC 01
 - **Current Branch:** `arc/01-runtime-certification` (branched from synchronized `main` at `da9b9f8`, PR #1 merge of `integration/unified-main` `a9e45a3` into `a601d85`)
-- **Phase 01 / Stabilization / Consolidation Status:** **MERGED TO `main` — Runtime Certification Gate Open** (`246` mocked/local tests verified on `arc/01-runtime-certification`; live UE 5.8+ & Antigravity host acceptance pending runtime execution)
+- **Phase 01 / Stabilization / Consolidation Status:** **MERGED TO `main` — Runtime Certification PARTIAL** (`246` mocked/local tests recorded previously; historical live Unreal evidence recovered, native Antigravity activation still pending)
 - **Version:** `0.1.0`
 - **Target Platform:** Windows 10 & Windows 11 (`x86_64` / `arm64`) exclusively
-- **Updated:** 2026-12-03
+- **Updated:** 2026-12-05
+- **Current instruction:** No test runs. This continuation inspected existing files and evidence only; it did not rerun regression, validators, MCP calls, PIE, or benchmarks.
+- **Current evidence reconciliation:** [Runtime checkpoint](docs/integration/RUNTIME_CHECKPOINT.md)
 
 ---
 
@@ -27,6 +29,7 @@
 
 ## 2. Explicit Live Runtime Limitations (Next Gate)
 
-- **Live Unreal Editor (`5.8` / `5.9` on Windows 10/11):** **NOT EXECUTED** (`@pytest.mark.live_unreal` — physical UE Editor process not launched in offline verification environment).
-- **Live Antigravity Runtime (`App` / `IDE` / `agy` CLI):** **NOT EXECUTED** (`@pytest.mark.live_antigravity` — live Antigravity plugin/hook host execution pending target workstation run).
+- **Live Unreal Editor:** Historical 2026-12-03 UE 5.8.4 evidence exists for handshake, process/log identity, cube creation/save/reload, explicit PIE state transitions, and read-only gateway mutation rejection. This predates the merged certification branch and is not fresh certification of its current commit. UE 5.9 remains unverified.
+- **Live Antigravity Runtime:** Native strict bundle validation passed in the earlier session, but native installation failed with `Access is denied` during the final destination rename. On 2026-12-05, the expected installed plugin directory is absent. Skill/hook activation and end-to-end Antigravity-to-Unreal execution remain unverified.
 - **Remote Sync & Branch Posture:** PR #1 merged into `origin/main` (`da9b9f8`); local `main` fast-forwarded to `da9b9f8` and `arc/01-runtime-certification` kept local without automatic push per policy.
+- **Next:** Resolve native installation without bypassing filesystem permissions; configure the three local gateway values. Resume activation/certification runs only after the no-test instruction changes. Do not advance to ARC 02 or enable mutation through the inspection gateway.

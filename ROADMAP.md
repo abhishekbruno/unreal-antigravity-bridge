@@ -14,11 +14,11 @@
 
 ## ARC 01 — Next Execution Gate: Live Antigravity & Unreal Host Acceptance
 
-*(Not yet executed offline; requires physical Windows workstation with UE 5.8+ and Antigravity App/IDE/CLI)*
+*(PARTIAL: historical UE 5.8.4 evidence recovered; current merged-branch certification and native Antigravity activation remain open. No tests are being run under the 2026-12-05 instruction. See [runtime checkpoint](docs/integration/RUNTIME_CHECKPOINT.md).)*
 
 - [ ] **Live Antigravity Plugin Verification:** Verify `plugin.json`, `mcp_config.json`, `hooks.json`, and `InspectionGateway` activation inside a live Antigravity runtime on Windows 10/11 (`@pytest.mark.live_antigravity`).
 - [ ] **Live Unreal Editor 5.8 / 5.9 Acceptance:** Execute live `doctor`, `InspectionGateway` read-only roundtrip, scene/asset inspection, and disposable PIE tests against a physical UE 5.8+ project (`@pytest.mark.live_unreal`).
-- [ ] **Protected-Main Integration Review:** Maintainer PR review and fast-forward / squash / merge of `integration/unified-main` into `main` once live host acceptance passes.
+- [x] **Main Integration:** PR #1 merged as `da9b9f8`; `arc/01-runtime-certification` continues from that merge. The merge does not close the live acceptance gate.
 
 ---
 
