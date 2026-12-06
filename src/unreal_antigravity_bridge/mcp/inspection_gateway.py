@@ -40,6 +40,31 @@ READ_TOOLS = {
         "get_referencers",
     },
     "editor_toolset.toolsets.object.ObjectTools": {"get_properties", "list_properties", "get_class"},
+    "editor_toolset.toolsets.blueprint.BlueprintTools": {
+        "list_graphs",
+        "list_variables",
+        "list_functions",
+        "get_graph",
+        "read_graph_dsl",
+    },
+    "editor_toolset.toolsets.material.MaterialTools": {"get_expressions", "list_parameter_groups"},
+    "editor_toolset.toolsets.material_instance.MaterialInstanceTools": {
+        "list_parameters",
+        "get_scalar_parameter",
+        "get_vector_parameter",
+        "get_texture_parameter",
+    },
+    "editor_toolset.toolsets.static_mesh.StaticMeshTools": {
+        "get_material",
+        "get_material_slots",
+        "get_bounds",
+    },
+    "ConfigSettingsToolset.ConfigSettingsToolset": {
+        "ListContainers",
+        "ListCategories",
+        "ListSections",
+        "GetSectionPropertyValues",
+    },
     "EditorToolset.EditorAppToolset": {"IsPIERunning", "GetSelectedActors", "GetOpenAssets"},
     "EditorToolset.LogsToolset": {"GetLogEntries"},
 }
@@ -83,6 +108,14 @@ class InspectionGateway:
             return self.operator_review.world_status(self.session)
         if name == "resolve_dirty_level":
             return self.operator_review.resolve_dirty_level(self.session)
+        if name == "bootstrap_level":
+            return self.operator_review.bootstrap_level(
+                self.session,
+                arguments["level_path"],
+                set_startup_map=arguments.get("set_startup_map", True),
+            )
+        if name == "set_startup_map":
+            return self.operator_review.set_startup_map(self.session, arguments["level_path"])
         if name == "propose_scene_plan":
             return self.operator_review.propose(arguments["plan"], session=self.session)
         if name == "request_plan_review":
@@ -160,8 +193,21 @@ class InspectionGateway:
                     return error(-32602, "Tool name and arguments are required")
                 if self.operator_review is not None and name in REVIEW_TOOL_ARG_KEY:
                     expected_key = REVIEW_TOOL_ARG_KEY[name]
-                    expected_keys = {expected_key} if expected_key is not None else set()
-                    if set(arguments) != expected_keys:
+                    if expected_key == "__bootstrap__":
+                        valid_args = (
+                            "level_path" in arguments
+                            and isinstance(arguments.get("level_path"), str)
+                            and set(arguments) <= {"level_path", "set_startup_map"}
+                            and isinstance(arguments.get("set_startup_map", True), bool)
+                        )
+                    elif expected_key == "__startup__":
+                        valid_args = set(arguments) == {"level_path"} and isinstance(
+                            arguments.get("level_path"), str
+                        )
+                    else:
+                        expected_keys = {expected_key} if expected_key is not None else set()
+                        valid_args = set(arguments) == expected_keys
+                    if not valid_args:
                         return error(
                             -32602, "Only the declared proposal argument is accepted; no approval flags"
                         )

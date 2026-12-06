@@ -339,3 +339,130 @@ def test_dirty_level_resolution_requires_explicit_operator_choice(tmp_path, choi
         assert result == {"status": "saved", "level": level, "dirty": False}
     else:
         assert result == {"status": "discarded", "level": level, "dirty": False}
+
+
+def test_bootstrap_level_creates_saves_loads_and_sets_startup_map(tmp_path):
+    plan, session, _ = recovery_plan(tmp_path)
+    target = "/Game/Antigravity/BootstrappedMap"
+    current = "/Temp/Untitled_1"
+    created_umap = plan.project.parent / "Content/Antigravity/BootstrappedMap.umap"
+    calls = []
+
+    def invoke(owner, name, **args):
+        nonlocal current
+        calls.append((name, args))
+        if name == "IsPIERunning":
+            return False
+        if name == "GetWorldState":
+            return {
+                "schemaVersion": 1,
+                "editorSession": "E1",
+                "worldInstance": "W1" if current == "/Temp/Untitled_1" else "W2",
+                "level": current,
+                "pieRunning": False,
+                "singlePackage": current == target,
+                "loadedLevels": [current],
+                "streamingLevelCount": 0,
+                "dirtyPackages": [],
+            }
+        if name == "exists":
+            if args["path"] == "/Engine/Maps/Templates/Template_Default":
+                return True
+            if args["path"] == target:
+                return created_umap.exists()
+            return False
+        if name == "list_folders":
+            return ["/Game/"]
+        if name == "create_folder":
+            created_umap.parent.mkdir(parents=True, exist_ok=True)
+            return True
+        if name == "duplicate":
+            created_umap.parent.mkdir(parents=True, exist_ok=True)
+            created_umap.write_bytes(b"bootstrapped map")
+            return True
+        if name == "save_assets":
+            return True
+        if name == "load_level":
+            current = args["level_path"]
+            return True
+        if name == "get_current_level":
+            return current
+        if name == "is_dirty":
+            return args["asset_path"] != target
+        if name in {"SetSectionProperties", "SaveSection"}:
+            return True
+        raise AssertionError(f"Unexpected call {owner}.{name}")
+
+    session.invoke.side_effect = invoke
+    broker = OperatorReview(
+        plan.project,
+        plan.engine,
+        bootstrap_reviewer=lambda details: False,
+    )
+    rejected = broker.bootstrap_level(session, target, set_startup_map=True)
+    assert rejected == {"status": "rejected", "level": target, "created": False}
+    assert not created_umap.exists()
+
+    broker.bootstrap_reviewer = lambda details: True
+    res = broker.bootstrap_level(session, target, set_startup_map=True)
+    assert res["status"] == "bootstrapped"
+    assert res["created"] is True
+    assert res["single_package"] is True
+    assert res["startup_map_configured"] is True
+    assert created_umap.is_file()
+    assert any(n == "SaveSection" for n, _ in calls)
+
+    # Re-running against an already existing map must refuse cleanly to protect user work.
+    with pytest.raises(MCPError, match="already exists"):
+        broker.bootstrap_level(session, target)
+
+
+def test_bootstrap_refuses_dirty_project_packages_before_prompt(tmp_path):
+    plan, session, _ = recovery_plan(tmp_path)
+    prompted = []
+
+    def invoke(owner, name, **args):
+        if name == "IsPIERunning":
+            return False
+        if name == "GetWorldState":
+            return {
+                "schemaVersion": 1,
+                "editorSession": "E1",
+                "worldInstance": "W1",
+                "level": "/Temp/Untitled_1",
+                "pieRunning": False,
+                "singlePackage": False,
+                "loadedLevels": ["/Temp/Untitled_1"],
+                "streamingLevelCount": 0,
+                "dirtyPackages": ["/Game/ExistingDirty"],
+            }
+        return False
+
+    session.invoke.side_effect = invoke
+    broker = OperatorReview(
+        plan.project, plan.engine, bootstrap_reviewer=lambda d: prompted.append(d) or True
+    )
+    with pytest.raises(MCPError, match="Unsaved changes"):
+        broker.bootstrap_level(session, "/Game/Fresh/Map")
+    assert prompted == []
+
+
+def test_set_startup_map_requires_clean_disk_map_and_human_confirmation(tmp_path):
+    plan, session, _ = recovery_plan(tmp_path)
+    calls = []
+
+    def invoke(owner, name, **args):
+        calls.append(name)
+        if name == "exists":
+            return True
+        return name != "is_dirty"
+
+    session.invoke.side_effect = invoke
+    broker = OperatorReview(plan.project, plan.engine, startup_reviewer=lambda d: False)
+    assert broker.set_startup_map(session, plan.level)["status"] == "rejected"
+    assert "SetSectionProperties" not in calls
+
+    broker.startup_reviewer = lambda d: True
+    res = broker.set_startup_map(session, plan.level)
+    assert res == {"status": "configured", "level": plan.level, "configured": True}
+    assert "SaveSection" in calls

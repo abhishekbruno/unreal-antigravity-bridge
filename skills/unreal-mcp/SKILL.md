@@ -25,8 +25,8 @@ When the user asks to create an Unreal project, game, level, or environment, tre
 ## Operator-reviewed scene mutations
 
 - Default direct `call_tool` mutations stay denied by `InspectionGateway`; never bypass the stdio gateway with direct HTTP URLs.
-- Check cleanliness first via `get_world_status`. If unsaved level edits exist, call `resolve_dirty_level` so the local Windows operator can explicitly choose Save, Discard & Reload, or Cancel (never save or discard silently).
-- Run bounded multi-operation scene creation under one explicit human review: `propose_scene_plan` -> `request_plan_review` -> `execute_scene_plan` (using `get_scene_proposal` to inspect status and `reconcile_scene_plan` for returned-unverified reconciliation if interrupted cleanly). Keep `validate` / readback postconditions for every operation.
+- Check cleanliness first via `get_world_status`. If the editor is on a new project's `/Temp/Untitled*` map (`single_package: false`, no dirty `/Game/` edits), call `bootstrap_level` with an unused `/Game/...` path so the operator can approve creating, saving, and loading a clean non-World-Partition Basic level (plus optional startup map config). If unsaved `/Game/...` level edits exist, call `resolve_dirty_level` so the local Windows operator can explicitly choose Save, Discard & Reload, or Cancel (never save or discard silently).
+- Run bounded multi-operation scene creation under one explicit human review: `propose_scene_plan` -> `request_plan_review` -> `execute_scene_plan` (using `get_scene_proposal` to inspect status and `reconcile_scene_plan` for returned-unverified reconciliation if interrupted cleanly, or `set_startup_map` to configure Project Maps explicitly). Keep readback postconditions for every operation.
 
 ## Automatic saving and recovery
 

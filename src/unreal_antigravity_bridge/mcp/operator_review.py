@@ -17,12 +17,15 @@ from typing import Any
 from unreal_antigravity_bridge.errors import MCPError
 from unreal_antigravity_bridge.mcp.mutation_plan import ASSET, MutationPlan, canonical
 from unreal_antigravity_bridge.mcp.session import validate_inputs
-from unreal_antigravity_bridge.mcp.world_state import inspect_world, lifecycle
+from unreal_antigravity_bridge.mcp.world_state import WORLD_TOOLSET, inspect_world, lifecycle
 
 PLAN_TTL_SECONDS = 600
+BASIC_TEMPLATE_MAP = "/Engine/Maps/Templates/Template_Default"
 REVIEW_TOOL_ARG_KEY: dict[str, str | None] = {
     "get_world_status": None,
     "resolve_dirty_level": None,
+    "bootstrap_level": "__bootstrap__",
+    "set_startup_map": "__startup__",
     "propose_scene_plan": "plan",
     "request_plan_review": "proposal_id",
     "execute_scene_plan": "proposal_id",
@@ -53,6 +56,35 @@ REVIEW_TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "bootstrap_level",
+        "description": (
+            "Open a local Windows operator dialog to create, explicitly save, and load a fresh Basic "
+            "non-World-Partition /Game/... level (and optionally configure startup maps)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "level_path": {"type": "string"},
+                "set_startup_map": {"type": "boolean"},
+            },
+            "required": ["level_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "set_startup_map",
+        "description": (
+            "Open a local Windows operator confirmation to set an existing clean /Game/... level "
+            "as EditorStartupMap and GameDefaultMap."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"level_path": {"type": "string"}},
+            "required": ["level_path"],
             "additionalProperties": False,
         },
     },
@@ -150,6 +182,8 @@ class OperatorReview:
         engine: Path,
         reviewer: Callable[[str], bool] | None = None,
         dirty_reviewer: Callable[[dict[str, Any]], str] | None = None,
+        bootstrap_reviewer: Callable[[dict[str, Any]], bool] | None = None,
+        startup_reviewer: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         self.project, self.engine = Path(project).resolve(), Path(engine).resolve()
         self.directory = self.project.parent / "Saved/AntigravityBridge/Proposals"
@@ -161,6 +195,8 @@ class OperatorReview:
             raise MCPError("Proposal database must not be a symbolic link")
         self.reviewer = reviewer
         self.dirty_reviewer = dirty_reviewer
+        self.bootstrap_reviewer = bootstrap_reviewer
+        self.startup_reviewer = startup_reviewer
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS proposals "
@@ -332,6 +368,170 @@ class OperatorReview:
         if after_level != level or after_dirty is not False or after_ws["dirtyPackages"]:
             raise MCPError("Level failed clean reload verification after operator discard")
         return {"status": "discarded", "level": level, "dirty": False}
+
+    def _validate_game_level_path(self, level_path: Any) -> tuple[str, Path]:
+        if (
+            not isinstance(level_path, str)
+            or not re.fullmatch(r"/Game/[A-Za-z0-9_/]+", level_path)
+            or ".." in level_path
+            or "//" in level_path
+            or level_path.endswith("/")
+        ):
+            raise MCPError("Level bootstrap requires a valid /Game/... package path")
+        rel = level_path.removeprefix("/Game/") + ".umap"
+        content_root = (self.project.parent / "Content").resolve()
+        umap_path = (content_root / rel).resolve()
+        if not umap_path.is_relative_to(content_root):
+            raise MCPError("Target level path escapes project Content directory")
+        return level_path, umap_path
+
+    def _apply_startup_map(self, session: Any, level_path: str) -> None:
+        config_toolset = "ConfigSettingsToolset.ConfigSettingsToolset"
+        props = {
+            "editorStartupMap": {"refPath": level_path},
+            "gameDefaultMap": {"refPath": level_path},
+        }
+        session.invoke(
+            config_toolset,
+            "SetSectionProperties",
+            containerName="Project",
+            categoryName="Project",
+            sectionName="Maps",
+            propertiesJson=json.dumps(props),
+        )
+        session.invoke(
+            config_toolset,
+            "SaveSection",
+            containerName="Project",
+            categoryName="Project",
+            sectionName="Maps",
+        )
+
+    def _assert_bootstrap_ready(self, session: Any, level_path: str, umap_path: Path) -> dict[str, Any]:
+        session.verify_identity(self.project, self.engine)
+        if session.invoke("EditorAppToolset", "IsPIERunning") is not False:
+            raise MCPError("Stop Play-In-Editor before bootstrapping a level")
+        ws = session.invoke(WORLD_TOOLSET, "GetWorldState")
+        if (
+            not isinstance(ws, dict)
+            or type(ws.get("schemaVersion")) is not int
+            or ws["schemaVersion"] != 1
+            or ws.get("pieRunning") is not False
+            or type(ws.get("streamingLevelCount")) is not int
+            or ws["streamingLevelCount"] != 0
+        ):
+            raise MCPError("World-state telemetry unsafe or unavailable for level bootstrap")
+        if ws.get("dirtyPackages"):
+            raise MCPError(
+                "Unsaved changes exist in project packages; resolve dirty packages before bootstrapping"
+            )
+        active = str(ws.get("level") or "")
+        if (
+            active
+            and not active.startswith("/Temp/")
+            and session.invoke("AssetTools", "is_dirty", asset_path=active) is not False
+        ):
+            raise MCPError(
+                "Active level has unsaved changes; resolve via resolve_dirty_level before bootstrapping"
+            )
+        if umap_path.exists() or session.invoke("AssetTools", "exists", path=level_path) is True:
+            raise MCPError(
+                "Target level already exists; select an unused /Game/... path to protect existing work"
+            )
+        if session.invoke("AssetTools", "exists", path=BASIC_TEMPLATE_MAP) is not True:
+            raise MCPError("Engine Basic template map is unavailable: " + BASIC_TEMPLATE_MAP)
+        return ws
+
+    def bootstrap_level(
+        self,
+        session: Any,
+        level_path: str,
+        *,
+        set_startup_map: bool = True,
+    ) -> dict[str, Any]:
+        """Guarded creation, explicit initial save, and loading of a new Basic level."""
+        level_path, umap_path = self._validate_game_level_path(level_path)
+        before_ws = self._assert_bootstrap_ready(session, level_path, umap_path)
+        reviewer = self.bootstrap_reviewer
+        if reviewer is None:
+            from unreal_antigravity_bridge.mcp.review_window import review_bootstrap_level
+
+            reviewer = review_bootstrap_level
+        approved = reviewer(
+            {
+                "project": str(self.project),
+                "current_level": before_ws.get("level", ""),
+                "level_path": level_path,
+                "umap_path": str(umap_path),
+                "template": BASIC_TEMPLATE_MAP,
+                "set_startup_map": set_startup_map,
+            }
+        )
+        if approved is not True:
+            return {"status": "rejected", "level": level_path, "created": False}
+
+        recheck_ws = self._assert_bootstrap_ready(session, level_path, umap_path)
+        if (
+            recheck_ws.get("editorSession") != before_ws.get("editorSession")
+            or recheck_ws.get("worldInstance") != before_ws.get("worldInstance")
+            or recheck_ws.get("level") != before_ws.get("level")
+        ):
+            raise MCPError("Editor or world changed during bootstrap review; aborted safely")
+
+        parent_folder = level_path.rsplit("/", 1)[0]
+        if parent_folder != "/Game":
+            folders = session.invoke("AssetTools", "list_folders", root_path="/Game", recursive=True)
+            norm_parent = parent_folder.rstrip("/") + "/"
+            if not isinstance(folders, list) or (parent_folder not in folders and norm_parent not in folders):
+                session.invoke("AssetTools", "create_folder", path=parent_folder)
+        if (
+            session.invoke("AssetTools", "duplicate", path=BASIC_TEMPLATE_MAP, new_path=level_path)
+            is not True
+        ):
+            raise MCPError("Failed to duplicate Basic template level to " + level_path)
+        if session.invoke("AssetTools", "save_assets", asset_paths=[level_path]) is not True:
+            raise MCPError("Failed to save newly bootstrapped level " + level_path)
+        session.invoke("SceneTools", "load_level", level_path=level_path)
+
+        active = session.invoke("SceneTools", "get_current_level")
+        dirty = session.invoke("AssetTools", "is_dirty", asset_path=level_path)
+        ws = inspect_world(session, level_path)
+        if active != level_path or dirty is not False or ws["dirtyPackages"] or not umap_path.is_file():
+            raise MCPError("Bootstrapped level failed clean world verification after load")
+
+        startup_configured = False
+        if set_startup_map:
+            self._apply_startup_map(session, level_path)
+            startup_configured = True
+
+        return {
+            "status": "bootstrapped",
+            "level": level_path,
+            "created": True,
+            "single_package": ws["singlePackage"],
+            "dirty": False,
+            "startup_map_configured": startup_configured,
+            "umap_bytes": umap_path.stat().st_size,
+        }
+
+    def set_startup_map(self, session: Any, level_path: str) -> dict[str, Any]:
+        """Request human confirmation and set a clean existing level as EditorStartupMap/GameDefaultMap."""
+        level_path, umap_path = self._validate_game_level_path(level_path)
+        session.verify_identity(self.project, self.engine)
+        if not umap_path.is_file() or session.invoke("AssetTools", "exists", path=level_path) is not True:
+            raise MCPError("Startup map must already exist cleanly on disk")
+        if session.invoke("AssetTools", "is_dirty", asset_path=level_path) is not False:
+            raise MCPError("Save startup map before configuring GameMapsSettings")
+        reviewer = self.startup_reviewer
+        if reviewer is None:
+            from unreal_antigravity_bridge.mcp.review_window import review_startup_map
+
+            reviewer = review_startup_map
+        if reviewer({"project": str(self.project), "level_path": level_path}) is not True:
+            return {"status": "rejected", "level": level_path, "configured": False}
+        session.verify_identity(self.project, self.engine)
+        self._apply_startup_map(session, level_path)
+        return {"status": "configured", "level": level_path, "configured": True}
 
     def propose(self, document: dict[str, Any], session: Any | None = None) -> dict[str, Any]:
         """Validate and freeze intent without authorizing or executing any edit."""

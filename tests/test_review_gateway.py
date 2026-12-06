@@ -39,6 +39,8 @@ def test_review_gateway_rejects_model_approval_and_dirty_action_flags():
         ("request_plan_review", {"proposal_id": "a" * 32, "approved": True}),
         ("execute_scene_plan", {"proposal_id": "a" * 32, "force": True}),
         ("reconcile_scene_plan", {"proposal_id": "a" * 32, "auto_approve": True}),
+        ("bootstrap_level", {"level_path": "/Game/Map", "approved": True}),
+        ("set_startup_map", {"level_path": "/Game/Map", "approved": True}),
         ("resolve_dirty_level", {"action": "save"}),
         ("get_world_status", {"level": "/Game/Other"}),
     ):
@@ -48,6 +50,8 @@ def test_review_gateway_rejects_model_approval_and_dirty_action_flags():
     broker.request_approval.assert_not_called()
     broker.execute_approved.assert_not_called()
     broker.resolve_dirty_level.assert_not_called()
+    broker.bootstrap_level.assert_not_called()
+    broker.set_startup_map.assert_not_called()
 
 
 def test_review_gateway_routes_to_human_reviewer_not_raw_tool_dispatch():
