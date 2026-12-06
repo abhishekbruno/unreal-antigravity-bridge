@@ -6,6 +6,8 @@ __pycache__/
 .eggs/
 build/
 dist/
+unreal/**/Binaries/
+unreal/**/Intermediate/
 
 # Virtual environments
 .venv/

@@ -1,0 +1,13 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "Antigravity World State",
+  "Description": "Read-only world identity and snapshot coverage for the local Antigravity bridge.",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "EnabledByDefault": false,
+  "SupportedTargetPlatforms": ["Win64"],
+  "Modules": [{"Name": "AntigravityWorldState", "Type": "Editor", "LoadingPhase": "PostEngineInit"}],
+  "Plugins": [{"Name": "ToolsetRegistry", "Enabled": true}]
+}
