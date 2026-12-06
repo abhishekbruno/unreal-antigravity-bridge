@@ -22,6 +22,12 @@ When the user asks to create an Unreal project, game, level, or environment, tre
 3. Verify project identity before mutations using `WindowsPlatformAdapter` and `UnrealSession` so the open `UnrealEditor.exe` PID, port owner, and `.uproject` match the intended project.
 4. Perform one read-only tool call to validate the editor is live (e.g., listing actors or logs).
 
+## Operator-reviewed scene mutations
+
+- Default direct `call_tool` mutations stay denied by `InspectionGateway`; never bypass the stdio gateway with direct HTTP URLs.
+- Check cleanliness first via `get_world_status`. If unsaved level edits exist, call `resolve_dirty_level` so the local Windows operator can explicitly choose Save, Discard & Reload, or Cancel (never save or discard silently).
+- Run bounded multi-operation scene creation under one explicit human review: `propose_scene_plan` -> `request_plan_review` -> `execute_scene_plan` (using `get_scene_proposal` to inspect status and `reconcile_scene_plan` for returned-unverified reconciliation if interrupted cleanly). Keep `validate` / readback postconditions for every operation.
+
 ## Automatic saving and recovery
 
 Save task-owned assets and levels after creation and each coherent build stage without waiting for a manual save request. Verify package dirty state and disk persistence. For an untitled active level, use Save Current Level As to preserve it under a unique `/Game/Recovery/` name before switching maps. Do not discard it or disable `EditorStateGuard`. Preserve all unrelated packages and avoid blanket Save All. After a successful build, reload the map, verify expected actors and assets, and set the project startup map when appropriate. Use `AutoSaveManager`, `EditorStateGuard`, and `LevelTransaction` with real project paths and task-owned package lists.

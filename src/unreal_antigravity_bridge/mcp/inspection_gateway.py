@@ -8,18 +8,30 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
-from unreal_antigravity_bridge.errors import MCPError
+from unreal_antigravity_bridge.errors import IdentityVerificationError, MCPError
 from unreal_antigravity_bridge.mcp.client import Client, validate_endpoint
 from unreal_antigravity_bridge.mcp.mutation_plan import MutationPlan
+from unreal_antigravity_bridge.mcp.operator_review import (
+    REVIEW_TOOL_ARG_KEY,
+    REVIEW_TOOLS,
+    OperatorReview,
+)
 from unreal_antigravity_bridge.mcp.session import UnrealSession
 
 READ_TOOLS = {
+    "AntigravityWorldState.BridgeWorldStateToolset": {"GetWorldState"},
     "editor_toolset.toolsets.scene.SceneTools": {"get_current_level", "find_actors", "get_folders"},
-    "editor_toolset.toolsets.actor.ActorTools": {"get_label", "get_actor_transform", "get_components"},
+    "editor_toolset.toolsets.actor.ActorTools": {
+        "get_label",
+        "get_actor_transform",
+        "get_actor_bounds",
+        "get_components",
+    },
     "editor_toolset.toolsets.asset.AssetTools": {
         "exists",
         "is_dirty",
@@ -33,6 +45,16 @@ READ_TOOLS = {
 }
 META_TOOLS = {"list_toolsets", "describe_toolset", "describe_toolsets", "describe_tools"}
 MAX_LINE = 1024 * 1024
+_HOST_PATH_RE = re.compile(r"(?:[A-Za-z]:\\|\\\\|/(?:Users|home)/)[^\s\"',;]+")
+
+
+def _safe_error_message(exc: BaseException) -> str:
+    """Expose safe domain failure reasons without leaking host paths, logs, or secrets."""
+    if isinstance(exc, MCPError) and not isinstance(exc, IdentityVerificationError):
+        cleaned = _HOST_PATH_RE.sub("<path>", str(exc)).strip()
+        if cleaned:
+            return cleaned[:240]
+    return "Unreal inspection failed; verify selected editor identity and connectivity"
 
 
 class InspectionGateway:
@@ -44,12 +66,36 @@ class InspectionGateway:
         project: Path | str,
         engine: Path | str,
         mutation_plan: MutationPlan | None = None,
+        operator_review: OperatorReview | None = None,
     ):
         self.session = session
         self.project = Path(project).resolve()
         self.engine = Path(engine).resolve()
         self.initialized = False
         self.mutation_plan = mutation_plan
+        if mutation_plan is not None and operator_review is not None:
+            raise ValueError("Select either an operator-reviewed session or a pre-approved exact plan")
+        self.operator_review = operator_review
+
+    def _dispatch_review_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        assert self.operator_review is not None
+        if name == "get_world_status":
+            return self.operator_review.world_status(self.session)
+        if name == "resolve_dirty_level":
+            return self.operator_review.resolve_dirty_level(self.session)
+        if name == "propose_scene_plan":
+            return self.operator_review.propose(arguments["plan"], session=self.session)
+        if name == "request_plan_review":
+            return self.operator_review.request_approval(arguments["proposal_id"], self.session)
+        if name == "execute_scene_plan":
+            return self.operator_review.execute_approved(arguments["proposal_id"], self.session)
+        if name == "reconcile_scene_plan":
+            return self.operator_review.reconcile_proposal(arguments["proposal_id"], self.session)
+        if name == "get_scene_proposal":
+            return self.operator_review.inspect(arguments["proposal_id"])
+        if name == "review_scene_plan":
+            return self.operator_review.review_and_execute(arguments["proposal_id"], self.session)
+        raise MCPError("Unsupported operator review tool")
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         """Return a JSON-RPC response, or no response for a notification."""
@@ -87,7 +133,11 @@ class InspectionGateway:
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "unreal-inspection-gateway", "version": "0.1.0"},
                     "instructions": (
-                        "Unreal inspection with operator-approved exact scene operations; no generic execution."
+                        "Scene proposals require a local human Approve/Reject window. "
+                        "Use get_world_status / resolve_dirty_level if the map has unsaved edits. "
+                        "Never self-approve."
+                        if self.operator_review
+                        else "Unreal inspection with operator-approved exact scene operations; no generic execution."
                         if self.mutation_plan
                         else "Read-only Unreal inspection. Mutations and generic execution are disabled."
                     ),
@@ -101,11 +151,27 @@ class InspectionGateway:
                 result = {
                     "tools": [t for t in self.session.top_tools if t["name"] in META_TOOLS | {"call_tool"}]
                 }
+                if self.operator_review is not None:
+                    result["tools"].extend(REVIEW_TOOLS)
             elif method == "tools/call":
                 name = params.get("name")
                 arguments = params.get("arguments", {})
                 if not isinstance(name, str) or not isinstance(arguments, dict):
                     return error(-32602, "Tool name and arguments are required")
+                if self.operator_review is not None and name in REVIEW_TOOL_ARG_KEY:
+                    expected_key = REVIEW_TOOL_ARG_KEY[name]
+                    expected_keys = {expected_key} if expected_key is not None else set()
+                    if set(arguments) != expected_keys:
+                        return error(
+                            -32602, "Only the declared proposal argument is accepted; no approval flags"
+                        )
+                    self.session.verify_identity(self.project, self.engine)
+                    review_result = self._dispatch_review_tool(name, arguments)
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "result": {"content": [{"type": "text", "text": json.dumps(review_result)}]},
+                    }
                 allowed = name in META_TOOLS
                 if name == "call_tool":
                     toolset = arguments.get("toolset_name")
@@ -128,14 +194,14 @@ class InspectionGateway:
             else:
                 return error(-32601, "Method not supported by inspection gateway")
             return {"jsonrpc": "2.0", "id": request_id, "result": result}
-        except (MCPError, ValueError, OSError, KeyError, TypeError, RuntimeError):
+        except (MCPError, ValueError, OSError, KeyError, TypeError, RuntimeError) as exc:
             # Do not expose editor logs, paths, arguments or credentials in errors.
             failure = {
                 "isError": True,
                 "content": [
                     {
                         "type": "text",
-                        "text": "Unreal inspection failed; verify selected editor identity and connectivity",
+                        "text": _safe_error_message(exc),
                     }
                 ],
             }
@@ -152,6 +218,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--approved-plan", type=Path)
     parser.add_argument("--approved-sha256")
+    parser.add_argument(
+        "--operator-review",
+        action="store_true",
+        help="Opt in to a native local human approval window for each frozen scene plan",
+    )
+    parser.add_argument(
+        "--reconcile-only",
+        action="store_true",
+        help="Verify approved postconditions and update the local journal; dispatch no edits",
+    )
     args = parser.parse_args(argv)
     if not args.project.is_file() or args.project.suffix.lower() != ".uproject":
         parser.error("An existing .uproject file is required")
@@ -163,6 +239,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     if bool(args.approved_plan) != bool(args.approved_sha256):
         parser.error("Supply both --approved-plan and --approved-sha256")
+    if args.reconcile_only and not args.approved_plan:
+        parser.error("Reconciliation requires an approved plan and digest")
+    if args.operator_review and args.approved_plan:
+        parser.error("Operator review and pre-approved plan modes are mutually exclusive")
     plan = None
     if args.approved_plan:
         try:
@@ -170,8 +250,21 @@ def main(argv: list[str] | None = None) -> int:
         except (MCPError, OSError, ValueError, TypeError, KeyError) as exc:
             parser.error(str(exc))
     gateway = InspectionGateway(
-        UnrealSession(args.endpoint, timeout=30, auto_save=False), args.project, args.engine, plan
+        UnrealSession(args.endpoint, timeout=30, auto_save=False),
+        args.project,
+        args.engine,
+        plan,
+        operator_review=OperatorReview(args.project, args.engine) if args.operator_review else None,
     )
+    if args.reconcile_only:
+        try:
+            gateway.session.connect()
+            result = plan.reconcile(gateway.session)
+        except (MCPError, OSError, ValueError, TypeError, KeyError) as exc:
+            print(f"Reconciliation refused: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"status": result["status"], "next": result["next"]}))
+        return 0
     while True:
         line = sys.stdin.buffer.readline(MAX_LINE + 1)
         if not line:

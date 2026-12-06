@@ -6,7 +6,8 @@
         "${PLUGIN_ROOT}/scripts/inspection_gateway.py",
         "--project", "${UNREAL_PROJECT}",
         "--engine", "${UNREAL_ENGINE}",
-        "--endpoint", "${UNREAL_ENDPOINT}"
+        "--endpoint", "${UNREAL_ENDPOINT}",
+        "--operator-review"
       ],
       "timeoutSeconds": 180,
       "variables": [

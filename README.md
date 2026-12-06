@@ -1,6 +1,6 @@
 # Unreal Antigravity Bridge
 
-- **Status:** ARC 01 Runtime Certification (`arc/01-runtime-certification` — consolidation merged; historical live Unreal evidence available; native Antigravity activation pending). See [current checkpoint](docs/integration/RUNTIME_CHECKPOINT.md).
+- **Status:** ARC 01 Runtime Certification — native plugin installed; read-only world-state extension compiled and discovered in Unreal. Scene, Blueprint, gameplay and security acceptance remain incomplete. See [release readiness](docs/integration/RELEASE_READINESS.md) and [current checkpoint](docs/integration/RUNTIME_CHECKPOINT.md).
 - **Target OS:** Windows 10 & Windows 11 (`x86_64` / `arm64`) exclusively
 - **Target Engine:** Unreal Engine `5.8+` (`ModelContextProtocol`, `AllToolsets`, `ToolsetRegistry`)
 - **Target Agent Platform:** Google Antigravity (App, IDE, and `agy` CLI)

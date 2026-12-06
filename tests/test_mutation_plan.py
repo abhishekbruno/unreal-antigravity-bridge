@@ -35,9 +35,28 @@ def setup_plan(tmp_path):
     raw = json.dumps(document).encode()
     path.write_bytes(raw)
     session = Mock()
-    session.invoke.side_effect = lambda toolset, name, **kw: (
-        False if name in {"IsPIERunning", "is_dirty"} else LEVEL
-    )
+
+    def invoke(toolset, name, **kw):
+        if name == "GetWorldState":
+            return {
+                "schemaVersion": 1,
+                "editorSession": "editor-1",
+                "worldInstance": "world-1",
+                "level": LEVEL,
+                "pieRunning": False,
+                "singlePackage": True,
+                "loadedLevels": [LEVEL],
+                "streamingLevelCount": 0,
+                "dirtyPackages": [],
+            }
+        if name in {"IsPIERunning", "is_dirty"}:
+            return False
+        if name == "get_properties":
+            known = {"StreamingLevels": [], "bUseExternalActors": False, "bUseActorFolders": False}
+            return json.dumps({key: known[key] for key in kw["properties"]})
+        return LEVEL
+
+    session.invoke.side_effect = invoke
     session.tool.return_value = ({}, {"inputSchema": {"type": "object"}})
     session.client.call.return_value = {"content": []}
     return path, hashlib.sha256(raw).hexdigest(), project, engine, session
@@ -47,6 +66,17 @@ def test_wrong_digest_never_authorizes(tmp_path):
     path, _, project, engine, _ = setup_plan(tmp_path)
     with pytest.raises(MCPError):
         MutationPlan(path, "0" * 64, project, engine)
+
+
+def test_spawn_parent_cannot_escape_snapshot_scope(tmp_path):
+    path, _, project, engine, session = setup_plan(tmp_path)
+    document = json.loads(path.read_text())
+    document["operations"][0]["arguments"]["parent"] = {"refPath": "/Game/Other.Map:PersistentLevel.Actor"}
+    raw = json.dumps(document).encode()
+    path.write_bytes(raw)
+    with pytest.raises(MCPError, match="Parented spawns"):
+        MutationPlan(path, hashlib.sha256(raw).hexdigest(), project, engine)
+    session.client.call.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -128,8 +158,9 @@ def test_wrong_level_never_dispatches(tmp_path):
 
 def test_dirty_initial_level_is_not_modified(tmp_path):
     path, digest, project, engine, session = setup_plan(tmp_path)
+    original = session.invoke.side_effect
     session.invoke.side_effect = lambda toolset, name, **kw: (
-        False if name == "IsPIERunning" else True if name == "is_dirty" else LEVEL
+        True if name == "is_dirty" else original(toolset, name, **kw)
     )
     with pytest.raises(MCPError):
         MutationPlan(path, digest, project, engine).execute(session, CALL)
@@ -146,3 +177,64 @@ def test_saved_map_snapshot_precedes_dispatch(tmp_path):
 
     session.client.call.side_effect = dispatch
     plan.execute(session, CALL)
+
+
+@pytest.mark.parametrize("values", [{}, None, {"schemaVersion": 99}])
+def test_unproven_world_coverage_never_dispatches(tmp_path, values):
+    path, digest, project, engine, session = setup_plan(tmp_path)
+    original = session.invoke.side_effect
+    session.invoke.side_effect = lambda toolset, name, **kw: (
+        values if name == "GetWorldState" else original(toolset, name, **kw)
+    )
+    with pytest.raises(MCPError, match="world-state"):
+        MutationPlan(path, digest, project, engine).execute(session, CALL)
+    session.client.call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"singlePackage": False},
+        {"streamingLevelCount": 1},
+        {"loadedLevels": [LEVEL, "/Game/Sublevel"]},
+        {"pieRunning": True},
+        {"dirtyPackages": ["/Game/Unrelated"]},
+        {"dirtyPackages": None},
+    ],
+)
+def test_external_packages_never_dispatch(tmp_path, changes):
+    path, digest, project, engine, session = setup_plan(tmp_path)
+    original = session.invoke.side_effect
+
+    def invoke(toolset, name, **kw):
+        result = original(toolset, name, **kw)
+        if name == "GetWorldState":
+            result.update(changes)
+        return result
+
+    session.invoke.side_effect = invoke
+    with pytest.raises(MCPError):
+        MutationPlan(path, digest, project, engine).execute(session, CALL)
+    session.client.call.assert_not_called()
+
+
+def test_partial_plan_cannot_resume_after_world_reload(tmp_path):
+    path, _, project, engine, session = setup_plan(tmp_path)
+    document = json.loads(path.read_text())
+    save = {
+        "toolset_name": "editor_toolset.toolsets.asset.AssetTools",
+        "tool_name": "save_assets",
+        "arguments": {"asset_paths": [LEVEL]},
+    }
+    document["operations"].append(save)
+    raw = json.dumps(document).encode()
+    path.write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    plan = MutationPlan(path, digest, project, engine)
+    plan.execute(session, CALL)
+    # Same process, same level name and a fresh session are insufficient proof
+    # that the previous spawn survived a reload or restart.
+    for candidate in (plan, MutationPlan(path, digest, project, engine)):
+        with pytest.raises(MCPError, match="reconciliation"):
+            candidate.execute(session, save)
+    assert session.client.call.call_count == 1
