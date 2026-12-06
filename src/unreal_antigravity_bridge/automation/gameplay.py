@@ -681,7 +681,7 @@ class GameplayAutomationEngine:
     ) -> dict[str, Any]:
         """Stage 7: Execute Play-In-Editor test and harvest runtime log signals."""
         del spec
-        project, _ = self._require_project_and_engine()
+        project, engine = self._require_project_and_engine()
         t0 = time.perf_counter()
         try:
             pt_res = run_playtest(
@@ -690,10 +690,14 @@ class GameplayAutomationEngine:
                 duration=duration,
                 simulate=simulate,
                 required_gameplay_signals=3,
+                engine=engine,
             )
             if self.journal:
                 self.journal.record_stage(
-                    "PLAYTEST", "PASSED", duration=time.perf_counter() - t0, playtest_results=pt_res
+                    "PLAYTEST",
+                    "PASSED" if pt_res.get("status") == "completed" else "FAILED",
+                    duration=time.perf_counter() - t0,
+                    playtest_results=pt_res,
                 )
             return pt_res
         except (MCPError, OSError, ValueError, RuntimeError) as exc:
@@ -716,6 +720,10 @@ class GameplayAutomationEngine:
             "reload_passed": pipeline_results.get("reload") is not None,
             "playtest_passed": pipeline_results.get("playtest", {}).get("status") in ("completed", "passed"),
             "playtest_status": pipeline_results.get("playtest", {}).get("status", "UNTESTED"),
+            "gameplay_verified": pipeline_results.get("playtest", {})
+            .get("evaluation", {})
+            .get("gameplay_verified")
+            is True,
             "all_stages_completed": False,
         }
         core_stages = [
@@ -725,6 +733,7 @@ class GameplayAutomationEngine:
             verification["compilation_passed"],
             verification["save_passed"],
             verification["reload_passed"],
+            verification["playtest_passed"],
         ]
         verification["all_stages_completed"] = all(core_stages)
         if self.journal:
@@ -808,9 +817,14 @@ class GameplayAutomationEngine:
                 verified = self.stage_verify(validated_spec, results)
                 results["verify"] = verified
 
-                self.journal.finalize("SUCCESS", results=results)
+                outcome = (
+                    "SUCCESS"
+                    if verified["all_stages_completed"] and verified["gameplay_verified"]
+                    else "PARTIAL"
+                )
+                self.journal.finalize(outcome, results=results)
                 return {
-                    "status": "SUCCESS",
+                    "status": outcome,
                     "stages": self.journal.data["stages"],
                     "verification": verified,
                     "journal_path": str(self.journal.path),

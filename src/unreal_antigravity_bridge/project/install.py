@@ -9,12 +9,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from unreal_antigravity_bridge.antigravity.config import mcp_config_content
-from unreal_antigravity_bridge.project.configure import ini_content
+from unreal_antigravity_bridge.project.configure import backup, guard_listener_overrides, ini_content
 
 PLUGIN_NAME = "unreal-antigravity-bridge"
 BUNDLE_FILES = ("plugin.json", "mcp_config.json", "hooks.json", "LICENSE", "THIRD_PARTY_NOTICES.md")
-BUNDLE_DIRS = ("assets", "rules", "skills")
+BUNDLE_DIRS = ("assets", "rules", "skills", "unreal")
 SKILL_NAMES = ("unreal-mcp", "unreal-game", "unreal-playtest", "create-toolset", "unreal-skill")
 START_MARKER = "<!-- unreal-antigravity-start -->"
 END_MARKER = "<!-- unreal-antigravity-end -->"
@@ -83,7 +82,37 @@ def enable_autostart(project_dir: Path, port: int) -> None:
             "ServerUrlPath": "/mcp",
         },
     )
-    write_text_if_changed(ini, updated)
+    if existing != updated:
+        backup(ini)
+        write_text_if_changed(ini, updated)
+
+
+def guard_installation(project_dir: Path, port: int, bundle: Path) -> None:
+    """Validate listener policy and the source gateway before changing project files."""
+    config = json.loads((bundle / "mcp_config.json").read_text(encoding="utf-8"))
+    server = config["mcpServers"]["unreal-mcp"]
+    if (
+        not isinstance(server, dict)
+        or server.get("command") != "python"
+        or "serverUrl" in server
+        or not isinstance(server.get("args"), list)
+        or server["args"][:1] != ["${PLUGIN_ROOT}/scripts/inspection_gateway.py"]
+        or not (bundle / "scripts/inspection_gateway.py").is_file()
+    ):
+        raise ValueError("Installation requires the guarded stdio gateway")
+    paths = list((project_dir / "Config").rglob("*.ini"))
+    paths.extend((project_dir / "Saved/Config").rglob("*.ini"))
+    guard_listener_overrides(paths, port)
+
+
+def configure_loopback(project_dir: Path) -> None:
+    """Set the project listener default explicitly, retaining a configuration backup."""
+    path = project_dir / "Config/DefaultEngine.ini"
+    existing = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    updated = ini_content(existing, "HTTPServer.Listeners", {"DefaultBindAddress": "127.0.0.1"})
+    if updated != existing:
+        backup(path)
+        write_text_if_changed(path, updated)
 
 
 def install_plugin_files(project_dir: Path, port: int, bundle: Path | None = None) -> Path:
@@ -108,12 +137,22 @@ def install_plugin_files(project_dir: Path, port: int, bundle: Path | None = Non
     for folder in BUNDLE_DIRS:
         src_dir = src_bundle / folder
         if src_dir.is_dir():
-            shutil.copytree(src_dir, dst / folder, dirs_exist_ok=True)
+            shutil.copytree(
+                src_dir,
+                dst / folder,
+                dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("Binaries", "Intermediate", "__pycache__", "*.pyc"),
+            )
 
-    for script_name in ("antigravity_hook.py", "inspection_gateway.py"):
+    for script_name in ("antigravity_hook.py", "inspection_gateway.py", "build_world_state.ps1"):
         script = src_bundle / "scripts" / script_name
         if script.is_file():
             write_text_if_changed(dst / "scripts" / script_name, script.read_text(encoding="utf-8"))
+
+    for document in ("WORLD_STATE_RECOVERY.md", "BUILD_PREREQUISITES.md", "DISTRIBUTION.md"):
+        source = src_bundle / "docs" / "integration" / document
+        if source.is_file():
+            write_text_if_changed(dst / "docs" / "integration" / document, source.read_text(encoding="utf-8"))
 
     # Also copy src/ package if present so standalone staged hook/CLI execution resolves cleanly
     src_pkg = src_bundle / "src" / "unreal_antigravity_bridge"
@@ -131,7 +170,6 @@ def install_plugin_files(project_dir: Path, port: int, bundle: Path | None = Non
 def merge_antigravity_mcp(project_dir: Path, port: int) -> None:
     """Merge ``unreal-mcp`` into ``<project_dir>/.agents/mcp_config.json`` without clobbering siblings."""
     cfg_path = project_dir / ".agents" / "mcp_config.json"
-    endpoint = f"http://127.0.0.1:{port}/mcp"
     existing = cfg_path.read_text(encoding="utf-8-sig") if cfg_path.exists() else ""
     staged = project_dir / ".agents" / "plugins" / PLUGIN_NAME
     staged_config = staged / "mcp_config.json"
@@ -163,17 +201,7 @@ def merge_antigravity_mcp(project_dir: Path, port: int) -> None:
                 shutil.copy2(cfg_path, cfg_path.with_name(cfg_path.name + f".backup-{stamp}"))
             write_text_if_changed(cfg_path, updated)
             return
-    if existing.strip():
-        data = json.loads(existing)
-        servers = data.setdefault("mcpServers", {})
-        if isinstance(servers, dict) and "unreal-mcp" in servers:
-            servers["unreal-mcp"] = {"serverUrl": endpoint, "timeoutSeconds": 180}
-            updated = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-        else:
-            updated = mcp_config_content(existing, endpoint)
-    else:
-        updated = mcp_config_content("", endpoint)
-    write_text_if_changed(cfg_path, updated)
+    raise ValueError("A staged stdio gateway is required; direct HTTP registration is disabled")
 
 
 def merge_agent_guidance(project_dir: Path, bundle: Path | None = None) -> None:
@@ -223,13 +251,15 @@ def main(argv: list[str] | None = None) -> int:
     project_dir = uproject.parent
     print(f"Installing Antigravity <-> Unreal integration for: {uproject}")
     try:
-        enable_project_plugins(uproject)
-        if not args.no_autostart:
-            enable_autostart(project_dir, args.port)
+        guard_installation(project_dir, args.port, bundle)
         install_plugin_files(project_dir, args.port, bundle=bundle)
         merge_antigravity_mcp(project_dir, args.port)
         merge_agent_guidance(project_dir, bundle=bundle)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        configure_loopback(project_dir)
+        if not args.no_autostart:
+            enable_autostart(project_dir, args.port)
+        enable_project_plugins(uproject)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

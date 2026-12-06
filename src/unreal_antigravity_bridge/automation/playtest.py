@@ -11,6 +11,7 @@ from typing import Any
 
 from unreal_antigravity_bridge.errors import MCPError
 from unreal_antigravity_bridge.mcp.client import Client, content
+from unreal_antigravity_bridge.mcp.session import UnrealSession
 
 
 class PIEState:
@@ -103,7 +104,7 @@ def query_pie_status(client: Client) -> bool | None:
         if isinstance(res, dict) and not res.get("isError"):
             cnt = content(res)
             if isinstance(cnt, dict) and "returnValue" in cnt:
-                return bool(cnt["returnValue"])
+                return cnt["returnValue"] if type(cnt["returnValue"]) is bool else None
             if isinstance(cnt, bool):
                 return cnt
     except (MCPError, OSError, ValueError):
@@ -118,15 +119,22 @@ def run_playtest(
     timeout: int = 45,
     simulate: bool = False,
     required_gameplay_signals: int = 0,
+    engine: Path | str | None = None,
 ) -> dict[str, Any]:
     """Execute a bounded Play-In-Editor session with explicit verification dimensions."""
     proj = Path(project_path).resolve()
+    if engine is None:
+        raise MCPError("An explicit engine root is required before PIE execution")
+    identity_session = UnrealSession(endpoint, timeout=timeout, auto_save=False)
+    identity_session.connect()
+    identity_session.verify_identity(proj, Path(engine).resolve())
     log_file = find_project_log(proj)
     initial_offset = log_file.stat().st_size if (log_file and log_file.is_file()) else 0
 
-    client = Client(endpoint, timeout=timeout)
-    client.initialize()
-    tools = {t["name"]: t for t in client.tools()}
+    client = identity_session.client
+    tools = {t["name"]: t for t in identity_session.top_tools}
+    if query_pie_status(client) is not False:
+        raise MCPError("PIE is already active or its state is unknown; no session was started")
 
     pie_state = PIEState.NOT_STARTED
     tool_invocation_successful = False
@@ -134,12 +142,15 @@ def run_playtest(
     stop_successful = False
     stop_failure_reason: str | None = None
     startup_failure_reason: str | None = None
+    start_dispatched = False
 
-    start_time = time.time()
+    start_time = time.monotonic()
 
     if "call_tool" in tools:
         pie_state = PIEState.START_REQUESTED
         try:
+            identity_session.verify_identity(proj, Path(engine).resolve())
+            start_dispatched = True
             start_res = client.call(
                 "call_tool",
                 {
@@ -166,29 +177,16 @@ def run_playtest(
                 if running_status is False:
                     pie_state = PIEState.FAILED
                     startup_failure_reason = "Editor reported PIE not active after StartPIE completion"
-                else:
+                elif running_status is True:
                     pie_state = PIEState.RUNNING
                     pie_startup_verified = True
+                else:
+                    pie_state = PIEState.INDETERMINATE
+                    startup_failure_reason = "PIE startup state is unknown"
         except (MCPError, OSError, ValueError) as exc:
-            try:
-                legacy_res = client.call(
-                    "call_tool",
-                    {
-                        "toolset_name": "editor_toolset.toolsets.level_editor.LevelEditorTools",
-                        "tool_name": "start_pie",
-                        "arguments": {},
-                    },
-                )
-                if isinstance(legacy_res, dict) and not legacy_res.get("isError"):
-                    tool_invocation_successful = True
-                    pie_startup_verified = True
-                    pie_state = PIEState.RUNNING
-                else:
-                    startup_failure_reason = "Legacy start_pie returned isError"
-                    pie_state = PIEState.FAILED
-            except (MCPError, OSError, ValueError) as leg_exc:
-                startup_failure_reason = f"PIE start invocation failed: {exc} (fallback: {leg_exc})"
-                pie_state = PIEState.FAILED
+            # An uncertain StartPIE may already have executed; never retry it.
+            startup_failure_reason = f"PIE start outcome uncertain: {exc}"
+            pie_state = PIEState.INDETERMINATE if start_dispatched else PIEState.FAILED
     else:
         startup_failure_reason = "Required call_tool not found in advertised MCP tools"
         pie_state = PIEState.FAILED
@@ -200,6 +198,7 @@ def run_playtest(
         if pie_state in (PIEState.RUNNING, PIEState.START_REQUESTED, PIEState.INDETERMINATE):
             pie_state = PIEState.STOP_REQUESTED
             try:
+                identity_session.verify_identity(proj, Path(engine).resolve())
                 stop_res = client.call(
                     "call_tool",
                     {
@@ -213,29 +212,17 @@ def run_playtest(
                     pie_state = PIEState.INDETERMINATE
                 else:
                     final_status = query_pie_status(client)
-                    if final_status is False or final_status is None:
+                    if final_status is False:
                         pie_state = PIEState.STOPPED
                         stop_successful = True
                     else:
                         pie_state = PIEState.INDETERMINATE
-                        stop_failure_reason = "Editor still reports PIE running after StopPIE request"
+                        stop_failure_reason = "PIE did not report a definite stopped state after StopPIE"
             except (MCPError, OSError, ValueError) as exc:
-                try:
-                    client.call(
-                        "call_tool",
-                        {
-                            "toolset_name": "editor_toolset.toolsets.level_editor.LevelEditorTools",
-                            "tool_name": "stop_pie",
-                            "arguments": {},
-                        },
-                    )
-                    pie_state = PIEState.STOPPED
-                    stop_successful = True
-                except (MCPError, OSError, ValueError) as stop_exc:
-                    stop_failure_reason = f"Failed to stop PIE session: {exc} (fallback: {stop_exc})"
-                    pie_state = PIEState.INDETERMINATE
+                stop_failure_reason = f"Failed to verify stopped PIE state: {exc}"
+                pie_state = PIEState.INDETERMINATE
 
-    elapsed = round(time.time() - start_time, 2)
+    elapsed = round(time.monotonic() - start_time, 2)
     telemetry = inspect_log_telemetry(log_file, initial_offset)
 
     runtime_log_available = bool(
@@ -296,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=["run", "inspect_logs"], help="Playtest action to execute")
     parser.add_argument("--project", required=True, type=Path, help="Path to .uproject file")
     parser.add_argument("--endpoint", default="http://127.0.0.1:8000/mcp", help="MCP server endpoint")
+    parser.add_argument("--engine", type=Path, help="Selected Unreal engine root; required for run")
     parser.add_argument("--duration", type=int, default=5, help="Playtest duration in seconds")
     parser.add_argument(
         "--simulate",
@@ -309,9 +297,12 @@ def main(argv: list[str] | None = None) -> int:
         log_file = find_project_log(args.project)
         res = inspect_log_telemetry(log_file)
     else:
+        if args.engine is None:
+            parser.error("--engine is required for run")
         res = run_playtest(
             args.project,
             args.endpoint,
+            engine=args.engine,
             duration=args.duration,
             simulate=args.simulate,
             required_gameplay_signals=args.require_signals,

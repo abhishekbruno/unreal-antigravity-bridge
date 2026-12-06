@@ -50,6 +50,7 @@ class Journal:
             "save_status": "NOT_ATTEMPTED",
             "reload_verification": False,
             "runtime_verification": False,
+            "editor_readback_verified": False,
             "atomic": False,
             "rollback_attempted": False,
         }
@@ -323,8 +324,9 @@ def run(
             )
 
             journal.data["status"] = "SUCCESS"
-            journal.data["reload_verification"] = True
-            journal.data["runtime_verification"] = True
+            # load_asset can return the same cached UObject. This proves editor
+            # readback, not a disk reload or execution of the Blueprint in PIE.
+            journal.data["editor_readback_verified"] = True
             journal.data["dirty"] = False
             journal.data["reloaded_asset"] = reloaded
         except (MCPError, OSError, ValueError, RuntimeError) as exc:

@@ -12,6 +12,11 @@ from unreal_antigravity_bridge.automation.playtest import PIEState
 class PlaytestTests(unittest.TestCase):
     def setUp(self):
         self.maxDiff = None
+        states = patch(
+            "unreal_antigravity_bridge.automation.playtest.query_pie_status", side_effect=[False, True, False]
+        )
+        states.start()
+        self.addCleanup(states.stop)
 
     def test_find_project_log(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -62,15 +67,18 @@ class PlaytestTests(unittest.TestCase):
                     f.write("LogGame: Player picked up star 1!\n")
 
             with (
-                patch("unreal_antigravity_bridge.automation.playtest.Client") as mock_client_cls,
+                patch("unreal_antigravity_bridge.automation.playtest.UnrealSession") as mock_session_cls,
                 patch("unreal_antigravity_bridge.automation.playtest.time.sleep", side_effect=mock_sleep),
             ):
                 mock_client = MagicMock()
                 mock_client.tools.return_value = [{"name": "call_tool"}]
                 mock_client.call.return_value = {"content": []}
-                mock_client_cls.return_value = mock_client
+                mock_session = MagicMock()
+                mock_session.client = mock_client
+                mock_session.top_tools = mock_client.tools.return_value
+                mock_session_cls.return_value = mock_session
 
-                res = playtest.run_playtest(proj, duration=1)
+                res = playtest.run_playtest(proj, duration=1, engine=Path(temp) / "Engine")
                 self.assertEqual(res["status"], "completed")
                 self.assertEqual(res["pie_state"], PIEState.STOPPED)
                 self.assertTrue(res["verification"]["successful_pie_startup"])
@@ -90,7 +98,7 @@ class PlaytestTests(unittest.TestCase):
             log_file.write_text("LogInit: Engine started.\n")
 
             with (
-                patch("unreal_antigravity_bridge.automation.playtest.Client") as mock_client_cls,
+                patch("unreal_antigravity_bridge.automation.playtest.UnrealSession") as mock_session_cls,
                 patch("unreal_antigravity_bridge.automation.playtest.time.sleep", return_value=None),
             ):
                 mock_client = MagicMock()
@@ -100,9 +108,12 @@ class PlaytestTests(unittest.TestCase):
                     "content": [{"type": "text", "text": "Failed to enter PIE"}],
                     "isError": True,
                 }
-                mock_client_cls.return_value = mock_client
+                mock_session = MagicMock()
+                mock_session.client = mock_client
+                mock_session.top_tools = mock_client.tools.return_value
+                mock_session_cls.return_value = mock_session
 
-                res = playtest.run_playtest(proj, duration=1)
+                res = playtest.run_playtest(proj, duration=1, engine=Path(temp) / "Engine")
                 self.assertEqual(res["status"], "failed")
                 self.assertEqual(res["pie_state"], PIEState.FAILED)
                 self.assertFalse(res["verification"]["successful_pie_startup"])
@@ -115,15 +126,18 @@ class PlaytestTests(unittest.TestCase):
             # Notice: NO log file created!
 
             with (
-                patch("unreal_antigravity_bridge.automation.playtest.Client") as mock_client_cls,
+                patch("unreal_antigravity_bridge.automation.playtest.UnrealSession") as mock_session_cls,
                 patch("unreal_antigravity_bridge.automation.playtest.time.sleep", return_value=None),
             ):
                 mock_client = MagicMock()
                 mock_client.tools.return_value = [{"name": "call_tool"}]
                 mock_client.call.return_value = {"content": [], "isError": False}
-                mock_client_cls.return_value = mock_client
+                mock_session = MagicMock()
+                mock_session.client = mock_client
+                mock_session.top_tools = mock_client.tools.return_value
+                mock_session_cls.return_value = mock_session
 
-                res = playtest.run_playtest(proj, duration=1)
+                res = playtest.run_playtest(proj, duration=1, engine=Path(temp) / "Engine")
                 # When runtime evidence is missing, clean_run MUST NEVER be True
                 self.assertFalse(res["evaluation"]["clean_run"])
                 self.assertFalse(res["verification"]["runtime_log_available"])
@@ -135,14 +149,17 @@ class PlaytestTests(unittest.TestCase):
             proj.write_text('{"FileVersion": 3}')
 
             with (
-                patch("unreal_antigravity_bridge.automation.playtest.Client") as mock_client_cls,
+                patch("unreal_antigravity_bridge.automation.playtest.UnrealSession") as mock_session_cls,
                 patch("unreal_antigravity_bridge.automation.playtest.time.sleep", return_value=None),
             ):
                 mock_client = MagicMock()
                 mock_client.tools.return_value = [{"name": "other_tool"}]  # call_tool not available
-                mock_client_cls.return_value = mock_client
+                mock_session = MagicMock()
+                mock_session.client = mock_client
+                mock_session.top_tools = mock_client.tools.return_value
+                mock_session_cls.return_value = mock_session
 
-                res = playtest.run_playtest(proj, duration=1)
+                res = playtest.run_playtest(proj, duration=1, engine=Path(temp) / "Engine")
                 self.assertEqual(res["status"], "failed")
                 self.assertEqual(res["pie_state"], PIEState.FAILED)
                 self.assertFalse(res["verification"]["successful_pie_startup"])
@@ -165,15 +182,18 @@ class PlaytestTests(unittest.TestCase):
                     f.write("LogEngine: Tick 1 - Game loop active.\n")
 
             with (
-                patch("unreal_antigravity_bridge.automation.playtest.Client") as mock_client_cls,
+                patch("unreal_antigravity_bridge.automation.playtest.UnrealSession") as mock_session_cls,
                 patch("unreal_antigravity_bridge.automation.playtest.time.sleep", side_effect=mock_sleep),
             ):
                 mock_client = MagicMock()
                 mock_client.tools.return_value = [{"name": "call_tool"}]
                 mock_client.call.return_value = {"content": []}
-                mock_client_cls.return_value = mock_client
+                mock_session = MagicMock()
+                mock_session.client = mock_client
+                mock_session.top_tools = mock_client.tools.return_value
+                mock_session_cls.return_value = mock_session
 
-                res = playtest.run_playtest(proj, duration=1)
+                res = playtest.run_playtest(proj, duration=1, engine=Path(temp) / "Engine")
                 self.assertEqual(res["status"], "completed")
                 self.assertTrue(res["evaluation"]["clean_run"], "No errors detected is a clean run")
                 self.assertFalse(
@@ -193,7 +213,7 @@ class PlaytestTests(unittest.TestCase):
             log_file.write_text("LogInit: Engine started.\n")
 
             with (
-                patch("unreal_antigravity_bridge.automation.playtest.Client") as mock_client_cls,
+                patch("unreal_antigravity_bridge.automation.playtest.UnrealSession") as mock_session_cls,
                 patch("unreal_antigravity_bridge.automation.playtest.time.sleep", return_value=None),
             ):
                 mock_client = MagicMock()
@@ -210,9 +230,12 @@ class PlaytestTests(unittest.TestCase):
                     return {"content": [{"type": "text", "text": '{"returnValue": true}'}]}
 
                 mock_client.call.side_effect = mock_call
-                mock_client_cls.return_value = mock_client
+                mock_session = MagicMock()
+                mock_session.client = mock_client
+                mock_session.top_tools = mock_client.tools.return_value
+                mock_session_cls.return_value = mock_session
 
-                res = playtest.run_playtest(proj, duration=1)
+                res = playtest.run_playtest(proj, duration=1, engine=Path(temp) / "Engine")
                 self.assertEqual(res["status"], "failed")
                 self.assertEqual(res["pie_state"], PIEState.INDETERMINATE)
                 self.assertFalse(res["verification"]["stop_successful"])

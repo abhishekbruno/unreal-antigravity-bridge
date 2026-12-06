@@ -20,7 +20,7 @@ Use the playtest CLI runner:
 
 ```powershell
 # Start a 10-second playtest session and capture Windows Saved/Logs telemetry
-python scripts/playtest.py run --project "C:\Path\To\Game.uproject" --seconds 10
+python scripts/playtest.py run --project "C:\Path\To\Game.uproject" --engine "C:\Epic\UE_5.8" --endpoint "http://127.0.0.1:8234/mcp" --duration 10
 ```
 
 ## 3. Telemetry and State Observation

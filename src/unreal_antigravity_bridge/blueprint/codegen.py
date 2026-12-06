@@ -40,7 +40,7 @@ def generate_dsl(spec: dict[str, Any]) -> str:
 
     event_blocks: list[str] = []
     for chain in chains:
-        event_name = chain[0]["type"].split("|")[-1]
+        event_name = chain[0]["type"].removeprefix("AddEvent|")
         calls = []
         for node in chain[1:]:
             ntype = node["type"]
@@ -52,6 +52,11 @@ def generate_dsl(spec: dict[str, Any]) -> str:
                 calls.append("  (Actor|K2_DestroyActor)")
             elif ntype == "Actor|K2_AddActorLocalRotation":
                 calls.append("  (Actor|K2_AddActorLocalRotation)")
+            elif ntype == "Transformation|AddActorLocalRotation":
+                rotation = node["defaults"].get("DeltaRotation", "0, 0, 0")
+                calls.append(
+                    "  (Transformation|AddActorLocalRotation :DeltaRotation " + quote(rotation) + ")"
+                )
             elif ntype == "Actor|SetActorHiddenInGame":
                 val = "true" if node["defaults"].get("bNewHidden", True) else "false"
                 calls.append(f"  (Actor|SetActorHiddenInGame :bNewHidden {val})")

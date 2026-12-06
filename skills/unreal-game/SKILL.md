@@ -65,6 +65,6 @@ Design a playable loop with observable pass criteria:
 2. Verify Blueprint compilation and asset persistence via `unreal_antigravity_bridge.blueprint.verify` and `unreal_antigravity_bridge.blueprint.parser`.
 3. Run bounded Play-In-Editor testing (`unreal-playtest` skill):
    ```powershell
-   python scripts/playtest.py run --project "C:\Path\To\Game.uproject" --duration 10
+   python scripts/playtest.py run --project "C:\Path\To\Game.uproject" --engine "C:\Epic\UE_5.8" --endpoint "http://127.0.0.1:8234/mcp" --duration 10
    ```
 4. Report exact observed outcomes, asset paths, and log verification evidence.

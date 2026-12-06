@@ -31,6 +31,11 @@ PINS: dict[str, dict[str, tuple[str, str]]] = {
         "then": ("output", "Exec"),
         "DeltaRotation": ("input", "Rotator"),
     },
+    "Transformation|AddActorLocalRotation": {
+        "execute": ("input", "Exec"),
+        "then": ("output", "Exec"),
+        "DeltaRotation": ("input", "Rotator"),
+    },
     "Actor|K2_DestroyActor": {
         "execute": ("input", "Exec"),
         "then": ("output", "Exec"),
@@ -197,6 +202,8 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
             allowed_defaults = ("bNewHidden",)
         elif node["type"] == "Actor|SetActorEnableCollision":
             allowed_defaults = ("bNewActorEnableCollision",)
+        elif node["type"] == "Transformation|AddActorLocalRotation":
+            allowed_defaults = ("DeltaRotation",)
 
         keys(
             node["defaults"],
@@ -204,6 +211,15 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
             ("InString",) if node["type"] == "Development|PrintString" else (),
             "defaults",
         )
+        if "DeltaRotation" in node["defaults"]:
+            rotation = node["defaults"]["DeltaRotation"]
+            require(
+                isinstance(rotation, str)
+                and bool(re.fullmatch(r"-?\d+(?:\.\d+)?, -?\d+(?:\.\d+)?, -?\d+(?:\.\d+)?", rotation))
+                and all(abs(float(v)) <= 360 for v in rotation.split(", ")),
+                "DeltaRotation",
+                "expected three finite angles within 360 degrees separated by comma-space",
+            )
         if node["defaults"] and "InString" in node["defaults"]:
             text_val = node["defaults"]["InString"]
             require(
@@ -355,6 +371,50 @@ def test_cube_spec(name: str = "BP_ARC02_TestCube", folder: str = "/Game/ARC02_T
                 ],
                 "connections": [
                     {"from": {"node": "begin", "pin": "then"}, "to": {"node": "print", "pin": "execute"}}
+                ],
+            }
+        ],
+    }
+
+
+def interactive_door_spec(name: str = "BP_InteractiveDoor") -> dict[str, Any]:
+    """Proximity door benchmark using a native overlap event and explicit rotation."""
+    return {
+        "name": name,
+        "parent_class": "/Script/Engine.Actor",
+        "asset_path": ROOT + name,
+        "variables": [],
+        "components": [
+            {
+                "name": "DoorMesh",
+                "type": "/Script/Engine.StaticMeshComponent",
+                "properties": {"StaticMesh": "/Engine/BasicShapes/Cube.Cube"},
+            },
+            {
+                "name": "Proximity",
+                "type": "/Script/Engine.BoxComponent",
+                "properties": {"BoxExtent": {"x": 180, "y": 180, "z": 180}},
+            },
+        ],
+        "graphs": [
+            {
+                "name": "EventGraph",
+                "nodes": [
+                    {"id": "overlap", "type": "AddEvent|Collision|EventActorBeginOverlap", "defaults": {}},
+                    {
+                        "id": "open",
+                        "type": "Transformation|AddActorLocalRotation",
+                        "defaults": {"DeltaRotation": "0, 90, 0"},
+                    },
+                    {
+                        "id": "report",
+                        "type": "Development|PrintString",
+                        "defaults": {"InString": "UAB_DOOR_OPENED"},
+                    },
+                ],
+                "connections": [
+                    {"from": {"node": "overlap", "pin": "then"}, "to": {"node": "open", "pin": "execute"}},
+                    {"from": {"node": "open", "pin": "then"}, "to": {"node": "report", "pin": "execute"}},
                 ],
             }
         ],

@@ -57,7 +57,10 @@ def parse_listener_override(entry: str) -> dict[str, str]:
     for token in tokens:
         if "=" in token:
             k, v = token.split("=", 1)
-            params[k.strip()] = v.strip().strip('"').strip("'")
+            key = k.strip().casefold()
+            if key in params:
+                raise ValueError("Duplicate case-insensitive listener parameter: " + key)
+            params[key] = v.strip().strip('"').strip("'")
     return params
 
 
@@ -98,7 +101,7 @@ def guard_listener_overrides(paths: list[Path | str], target_port: int) -> None:
 
                 if key_clean.lower() == "listeneroverrides":
                     params = parse_listener_override(val_clean)
-                    port_val = params.get("Port")
+                    port_val = params.get("port")
                     if port_val is not None:
                         try:
                             port_int = int(port_val)
@@ -108,7 +111,7 @@ def guard_listener_overrides(paths: list[Path | str], target_port: int) -> None:
                             ) from exc
 
                         if port_int == target_port_int:
-                            bind_addr = params.get("BindAddress")
+                            bind_addr = params.get("bindaddress")
                             if bind_addr is None:
                                 raise ValueError(
                                     f"ListenerOverrides for port {target_port_int} missing BindAddress ({path.name}:{line_num})"
@@ -180,6 +183,30 @@ def antigravity_mcp_content(original: str, endpoint: str) -> str:
     return mcp_config_content(original, endpoint)
 
 
+def guarded_mcp_content(original: str, endpoint: str, project: Path, engine: Path) -> str:
+    """Render an explicit selected-project stdio gateway instead of direct native HTTP."""
+    validate_endpoint(endpoint)
+    gateway = Path(__file__).resolve().parents[3] / "scripts/inspection_gateway.py"
+    if not gateway.is_file():
+        raise ValueError("Guarded gateway wrapper is missing; use a complete plugin bundle")
+    data = json.loads(original) if original.strip() else {}
+    if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+        raise ValueError("Expected an MCP configuration object")
+    data.setdefault("mcpServers", {})["unreal-mcp"] = {
+        "command": "python",
+        "args": [
+            str(gateway),
+            "--project",
+            str(project.resolve()),
+            "--engine",
+            str(engine.resolve()),
+            "--endpoint",
+            endpoint,
+        ],
+    }
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
 def ini_content(original: str, section: str, settings: dict[str, str]) -> str:
     """Idempotently update an INI section while preserving unrelated sections and comments."""
     lines = original.splitlines(keepends=True)
@@ -230,11 +257,14 @@ def main(argv: list[str] | None = None) -> int:
         cfg = root / ".agents" / "mcp_config.json"
         ini = root / "Config" / "DefaultEditorPerProjectUserSettings.ini"
         engine_ini = root / "Config" / "DefaultEngine.ini"
-        guard_listener_overrides([engine_ini, ini], parsed.port or 80)
+        guard_listener_overrides(
+            list((root / "Config").rglob("*.ini")) + list((root / "Saved/Config").rglob("*.ini")),
+            parsed.port or 80,
+        )
 
         changes = {
             project: plugin_content(read(project)),
-            cfg: antigravity_mcp_content(read(cfg), args.endpoint),
+            cfg: guarded_mcp_content(read(cfg), args.endpoint, project, args.engine),
             ini: ini_content(
                 read(ini),
                 "/Script/ModelContextProtocolEngine.ModelContextProtocolSettings",
