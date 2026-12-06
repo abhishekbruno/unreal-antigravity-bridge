@@ -14,10 +14,11 @@
 
 ## ARC 01 — Next Execution Gate: Live Antigravity & Unreal Host Acceptance
 
-*(PARTIAL: historical UE 5.8.4 evidence recovered; current merged-branch certification and native Antigravity activation remain open. No tests are being run under the 2026-12-05 instruction. See [runtime checkpoint](docs/integration/RUNTIME_CHECKPOINT.md).)*
+*(PARTIAL: Phases B, C & Phase E implementation complete offline (`356 passed`) with unified `WorkflowOrchestrator`, guarded `bootstrap_level`/`set_startup_map`, and Phase E `MaterialInstanceTools`/`$result` scoping. Live interactive execution of Phases D–G awaits closing Antigravity to reinstall/reload the updated plugin bundle against `Cube.uproject` on `127.0.0.1:51022`. See [runtime checkpoint](docs/integration/RUNTIME_CHECKPOINT.md) and [directive matrix](docs/integration/ARC_DIRECTIVE_MATRIX.md).)*
 
-- [ ] **Live Antigravity Plugin Verification:** Verify `plugin.json`, `mcp_config.json`, `hooks.json`, and `InspectionGateway` activation inside a live Antigravity runtime on Windows 10/11 (`@pytest.mark.live_antigravity`).
-- [ ] **Live Unreal Editor 5.8 / 5.9 Acceptance:** Execute live `doctor`, `InspectionGateway` read-only roundtrip, scene/asset inspection, and disposable PIE tests against a physical UE 5.8+ project (`@pytest.mark.live_unreal`).
+- [x] **Unified Orchestrator & Guarded Level Bootstrap (`orchestrator.py`, `bootstrap_level`, `set_startup_map`):** Implemented unified lifecycle/dispatch orchestration, free loopback port selection, `AntigravityWorldState` binary compatibility check, human-approved Basic level creation/save/startup-map configuration, and Phase E multi-op `MaterialInstanceTools`/`$result` scoping (`356 passed` offline).
+- [ ] **Live Antigravity Plugin Verification:** Reinstall updated bundle after closing host locks and verify `bootstrap_level`, `set_startup_map`, `hooks.json`, and `InspectionGateway` inside a live Antigravity runtime on Windows 10/11 (`@pytest.mark.live_antigravity`).
+- [ ] **Live Unreal Editor 5.8 / 5.9 Acceptance:** Execute Phases D–G benchmarks (5-cube pyramid, Phase E environment/material/lighting, Phase F interactive door + playable arena, PIE & persistence verification) against `Cube.uproject` and UE 5.8+ (`@pytest.mark.live_unreal`).
 - [x] **Main Integration:** PR #1 merged as `da9b9f8`; `arc/01-runtime-certification` continues from that merge. The merge does not close the live acceptance gate.
 
 ---

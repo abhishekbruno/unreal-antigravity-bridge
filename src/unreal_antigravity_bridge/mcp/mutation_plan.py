@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -27,14 +28,21 @@ SCENE = "editor_toolset.toolsets.scene.SceneTools"
 ACTOR = "editor_toolset.toolsets.actor.ActorTools"
 ASSET = "editor_toolset.toolsets.asset.AssetTools"
 OBJECT = "editor_toolset.toolsets.object.ObjectTools"
+MATERIAL_INSTANCE = "editor_toolset.toolsets.material_instance.MaterialInstanceTools"
 CAPABILITIES = {
     (SCENE, "add_to_scene_from_asset"),
     (SCENE, "add_to_scene_from_class"),
     (ACTOR, "set_actor_transform"),
     (ACTOR, "set_label"),
+    (ACTOR, "add_tag"),
+    (ACTOR, "look_at"),
     (OBJECT, "set_properties"),
+    (MATERIAL_INSTANCE, "create"),
+    (MATERIAL_INSTANCE, "set_vector_parameter"),
+    (MATERIAL_INSTANCE, "set_scalar_parameter"),
     (ASSET, "save_assets"),
 }
+_RESULT_REF_RE = re.compile(r"\$result:(\d+)(?:\.([A-Za-z0-9_]+))?")
 
 
 def canonical(value: Any) -> str:
@@ -75,10 +83,17 @@ class MutationPlan:
         self.operations = data.get("operations")
         if not isinstance(self.operations, list) or not 1 <= len(self.operations) <= 100:
             raise MCPError("Plan must contain 1 to 100 exact operations")
-        for operation in self.operations:
-            self._validate_operation(operation)
+        self._created_asset_steps: dict[str, int] = {}
+        self._created_assets: set[str] = set()
+        for op_index, operation in enumerate(self.operations):
+            self._validate_operation(operation, op_index)
         self.postconditions = (
-            validate_assertions(data.get("postconditions"), len(self.operations), self.level)
+            validate_assertions(
+                data.get("postconditions"),
+                len(self.operations),
+                self.level,
+                allowed_assets=self._created_assets,
+            )
             if data["version"] == 2
             else None
         )
@@ -89,7 +104,37 @@ class MutationPlan:
             raise MCPError("Approval directory escapes the selected project")
         self.journal = self.directory / (digest + ".json")
 
-    def _validate_operation(self, op: Any) -> None:
+    def _validate_ref_string(self, ref: Any, op_index: int, *, allow_created_asset: bool = False) -> None:
+        if not isinstance(ref, str) or any(x in ref for x in ("..", "\\", "\x00")):
+            raise MCPError("Mutation target is outside the approved level")
+        alias = _RESULT_REF_RE.fullmatch(ref)
+        if alias:
+            if int(alias[1]) >= op_index:
+                raise MCPError("Operation cannot reference its own or future result")
+            return
+        if allow_created_asset and any(
+            (ref == asset or ref.startswith(asset + ".")) and step < op_index
+            for asset, step in self._created_asset_steps.items()
+        ):
+            return
+        prefix = self.level + "." + self.level.rsplit("/", 1)[-1] + ":PersistentLevel."
+        if not ref.startswith(prefix):
+            raise MCPError("Mutation target is outside the approved level")
+
+    def _validate_nested_aliases(self, value: Any, op_index: int) -> None:
+        if isinstance(value, str):
+            if "$result:" in value:
+                alias = _RESULT_REF_RE.fullmatch(value)
+                if not alias or int(alias[1]) >= op_index:
+                    raise MCPError("Property reference cannot use self or future operation results")
+        elif isinstance(value, list):
+            for item in value:
+                self._validate_nested_aliases(item, op_index)
+        elif isinstance(value, dict):
+            for item in value.values():
+                self._validate_nested_aliases(item, op_index)
+
+    def _validate_operation(self, op: Any, op_index: int = 0) -> None:
         if not isinstance(op, dict) or set(op) != {"toolset_name", "tool_name", "arguments"}:
             raise MCPError("Invalid approved operation")
         if not isinstance(op["toolset_name"], str) or not isinstance(op["tool_name"], str):
@@ -102,20 +147,70 @@ class MutationPlan:
         if capability[0] == SCENE and args.get("parent") is not None:
             raise MCPError("Parented spawns are not supported by single-level scene authorization")
         if capability == (ASSET, "save_assets"):
-            if args.get("asset_paths") != [self.level]:
-                raise MCPError("Only the approved level may be saved")
-        elif capability[0] in {ACTOR, OBJECT}:
-            target = args.get("actor" if capability[0] == ACTOR else "instance")
+            paths = args.get("asset_paths")
+            if (
+                not isinstance(paths, list)
+                or not paths
+                or len(paths) != len(set(paths))
+                or any(
+                    not isinstance(item, str)
+                    or (
+                        item != self.level
+                        and not (
+                            item in self._created_asset_steps and self._created_asset_steps[item] < op_index
+                        )
+                    )
+                    for item in paths
+                )
+            ):
+                raise MCPError("Only the approved level or plan-created assets may be saved")
+        elif capability == (MATERIAL_INSTANCE, "create"):
+            folder_path = args.get("folder_path")
+            asset_name = args.get("asset_name")
+            parent = args.get("parent")
+            if (
+                not isinstance(folder_path, str)
+                or not re.fullmatch(r"/Game(?:/[A-Za-z0-9_]+)*", folder_path)
+                or not isinstance(asset_name, str)
+                or not re.fullmatch(r"[A-Za-z0-9_]+", asset_name)
+                or not isinstance(parent, dict)
+                or set(parent) != {"refPath"}
+            ):
+                raise MCPError(
+                    "Material instance creation requires safe /Game/ folder, asset name, and parent"
+                )
+            parent_ref = parent["refPath"]
+            if not isinstance(parent_ref, str) or any(x in parent_ref for x in ("..", "\\", "\x00")):
+                raise MCPError("Invalid parent material reference")
+            alias = _RESULT_REF_RE.fullmatch(parent_ref)
+            if alias:
+                if int(alias[1]) >= op_index:
+                    raise MCPError("Parent material cannot reference a future operation")
+            elif not parent_ref.startswith(("/Game/", "/Engine/")):
+                raise MCPError("Parent material reference must use /Game/ or /Engine/")
+            created = f"{folder_path}/{asset_name}"
+            self._created_asset_steps.setdefault(created, op_index)
+            self._created_assets.add(created)
+        elif capability[0] in {ACTOR, OBJECT, MATERIAL_INSTANCE}:
+            key = "actor" if capability[0] == ACTOR else "instance"
+            target = args.get(key)
             if not isinstance(target, dict) or set(target) != {"refPath"}:
                 raise MCPError("Mutation requires an explicit task-level object")
-            prefix = self.level + "." + self.level.rsplit("/", 1)[-1] + ":PersistentLevel."
-            ref = target["refPath"]
+            self._validate_ref_string(
+                target["refPath"],
+                op_index,
+                allow_created_asset=capability[0] == MATERIAL_INSTANCE,
+            )
             if (
-                not isinstance(ref, str)
-                or not ref.startswith(prefix)
-                or any(x in ref for x in ("..", "\\", "\x00"))
+                capability == (OBJECT, "set_properties")
+                and isinstance(args.get("values"), str)
+                and "$result:" in args["values"]
             ):
-                raise MCPError("Mutation target is outside the approved level")
+                try:
+                    parsed_values = json.loads(args["values"])
+                except ValueError as exc:
+                    raise MCPError("Invalid JSON values for object property reference") from exc
+                self._validate_nested_aliases(parsed_values, op_index)
 
     def inspect_journal(self) -> dict[str, Any] | None:
         """Read-only inspection of this plan's durable execution journal and snapshot status."""
@@ -137,6 +232,52 @@ class MutationPlan:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temp, self.journal)
+
+    def _resolve_ref_alias(self, ref_str: str, references: list[Any]) -> str:
+        match = _RESULT_REF_RE.fullmatch(ref_str)
+        if not match:
+            return ref_str
+        ref_index, suffix = int(match[1]), match[2]
+        if not isinstance(references, list) or not 0 <= ref_index < len(references):
+            raise MCPError("Approved result reference is unavailable")
+        resolved = references[ref_index]
+        path = resolved.get("refPath") if isinstance(resolved, dict) else None
+        if not isinstance(path, str) or any(x in path for x in ("..", "\\", "\x00")):
+            raise MCPError("Returned object reference is invalid")
+        prefix = self.level + "." + self.level.rsplit("/", 1)[-1] + ":PersistentLevel."
+        in_level = path.startswith(prefix)
+        in_created_assets = any(
+            path == asset or path.startswith(asset + ".") for asset in self._created_assets
+        )
+        if not in_level and not in_created_assets:
+            raise MCPError("Returned object is outside the approved plan scope")
+        return f"{path}.{suffix}" if suffix else path
+
+    def _resolve_nested_values(self, value: Any, references: list[Any]) -> Any:
+        if isinstance(value, str):
+            return self._resolve_ref_alias(value, references) if "$result:" in value else value
+        if isinstance(value, list):
+            return [self._resolve_nested_values(item, references) for item in value]
+        if isinstance(value, dict):
+            return {key: self._resolve_nested_values(item, references) for key, item in value.items()}
+        return value
+
+    def _resolve_operation_refs(self, operation: dict[str, Any], references: list[Any]) -> dict[str, Any]:
+        dispatched = deepcopy(operation)
+        args = dispatched["arguments"]
+        for key in ("actor", "instance", "parent"):
+            ref = args.get(key)
+            if isinstance(ref, dict) and isinstance(ref.get("refPath"), str) and "$result:" in ref["refPath"]:
+                ref["refPath"] = self._resolve_ref_alias(ref["refPath"], references)
+        if (
+            dispatched["toolset_name"] == OBJECT
+            and dispatched["tool_name"] == "set_properties"
+            and isinstance(args.get("values"), str)
+            and "$result:" in args["values"]
+        ):
+            parsed = json.loads(args["values"])
+            args["values"] = json.dumps(self._resolve_nested_values(parsed, references))
+        return dispatched
 
     def _world(self, session: Any, state: dict[str, Any]) -> dict[str, Any]:
         session.verify_identity(self.project, self.engine)
@@ -165,7 +306,13 @@ class MutationPlan:
             ):
                 raise MCPError("Uncertain or legacy journal cannot be reconciled automatically")
             self._world(session, state)
-            verify_assertions(session, self.postconditions[:index], state.get("results"), self.level)
+            verify_assertions(
+                session,
+                self.postconditions[:index],
+                state.get("results"),
+                self.level,
+                allowed_assets=self._created_assets,
+            )
             self._world(session, state)
             state.update(
                 status="complete" if index == len(self.operations) else "ready",
@@ -202,11 +349,18 @@ class MutationPlan:
                 raise MCPError("Prior operation requires scene-state reconciliation")
             world = self._world(session, state)
             if index:
-                verify_assertions(session, self.postconditions[:index], state.get("results"), self.level)
+                verify_assertions(
+                    session,
+                    self.postconditions[:index],
+                    state.get("results"),
+                    self.level,
+                    allowed_assets=self._created_assets,
+                )
                 self._world(session, state)
+            dispatched = self._resolve_operation_refs(operation, references)
             state["world"] = lifecycle(world)
-            _, schema = session.tool(operation["toolset_name"], operation["tool_name"])
-            validate_inputs(schema["inputSchema"], operation["arguments"])
+            _, schema = session.tool(dispatched["toolset_name"], dispatched["tool_name"])
+            validate_inputs(schema["inputSchema"], dispatched["arguments"])
             if index == 0:
                 if world["dirtyPackages"]:
                     raise MCPError("Approved level must be clean before snapshot")
@@ -228,7 +382,7 @@ class MutationPlan:
                     os.fsync(target.fileno())
             state["status"] = "dispatched"
             self._record(state)
-            result = session.client.call("call_tool", operation)
+            result = session.client.call("call_tool", dispatched)
             returned = content(result)
             if isinstance(returned, dict) and "returnValue" in returned:
                 returned = returned["returnValue"]

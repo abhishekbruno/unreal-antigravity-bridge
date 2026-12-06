@@ -104,3 +104,34 @@ def test_integer_valued_floats_match_unreal_json_without_equating_bool():
         "scale": {"x": 1, "y": 1, "z": 1},
     }
     verify_assertions(session, [[check]], [{"refPath": LEVEL + ".Map:PersistentLevel.Cube_1"}], LEVEL)
+
+
+def test_material_instance_postcondition_requires_plan_created_asset():
+    check = {
+        "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+        "tool_name": "get_scalar_parameter",
+        "arguments": {"instance": {"refPath": "$result:0"}, "name": "Roughness"},
+        "expected": 0.25,
+    }
+    validate_assertions([[check]], 1, LEVEL, allowed_assets={"/Game/Materials/MI_Test"})
+    session = Mock()
+    session.invoke.return_value = 0.25
+    verify_assertions(
+        session,
+        [[check]],
+        [{"refPath": "/Game/Materials/MI_Test.MI_Test"}],
+        LEVEL,
+        allowed_assets={"/Game/Materials/MI_Test"},
+    )
+    with pytest.raises(MCPError, match="outside the approved level"):
+        verify_assertions(
+            session,
+            [[check]],
+            [{"refPath": "/Game/Other/MI_Evil.MI_Evil"}],
+            LEVEL,
+            allowed_assets={"/Game/Materials/MI_Test"},
+        )
+    explicit_bad = deepcopy(check)
+    explicit_bad["arguments"]["instance"] = {"refPath": "/Game/Other/MI_Evil.MI_Evil"}
+    with pytest.raises(MCPError, match="outside approved level"):
+        validate_assertions([[explicit_bad]], 1, LEVEL, allowed_assets={"/Game/Materials/MI_Test"})

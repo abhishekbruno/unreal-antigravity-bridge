@@ -10,11 +10,14 @@ from unreal_antigravity_bridge.errors import MCPError
 ACTOR = "editor_toolset.toolsets.actor.ActorTools"
 OBJECT = "editor_toolset.toolsets.object.ObjectTools"
 ASSET = "editor_toolset.toolsets.asset.AssetTools"
+MATERIAL_INSTANCE = "editor_toolset.toolsets.material_instance.MaterialInstanceTools"
 READS = {
     (ACTOR, "get_label"),
     (ACTOR, "get_actor_transform"),
     (OBJECT, "get_properties"),
     (ASSET, "is_dirty"),
+    (MATERIAL_INSTANCE, "get_vector_parameter"),
+    (MATERIAL_INSTANCE, "get_scalar_parameter"),
 }
 
 
@@ -33,11 +36,18 @@ def _normalize_json(value: Any) -> Any:
     return value
 
 
-def validate_assertions(checks: Any, count: int, level: str) -> list[list[dict[str, Any]]]:
+def validate_assertions(
+    checks: Any,
+    count: int,
+    level: str,
+    *,
+    allowed_assets: set[str] | None = None,
+) -> list[list[dict[str, Any]]]:
     """Require at least one exact, level-scoped read assertion per approved operation."""
     if not isinstance(checks, list) or len(checks) != count:
         raise MCPError("Version 2 requires postconditions for every operation")
     prefix = level + "." + level.rsplit("/", 1)[-1] + ":PersistentLevel."
+    valid_assets = {level} | set(allowed_assets or set())
     for index, group in enumerate(checks):
         if not isinstance(group, list) or not 1 <= len(group) <= 20:
             raise MCPError("Each operation requires 1 to 20 postconditions")
@@ -55,10 +65,10 @@ def validate_assertions(checks: Any, count: int, level: str) -> list[list[dict[s
             if not isinstance(args, dict):
                 raise MCPError("Invalid postcondition arguments")
             if toolset == ASSET:
-                if args != {"asset_path": level}:
+                if args.get("asset_path") not in valid_assets:
                     raise MCPError("Postcondition package differs from approved level")
             else:
-                ref = args.get("instance" if toolset == OBJECT else "actor")
+                ref = args.get("instance" if toolset in {OBJECT, MATERIAL_INSTANCE} else "actor")
                 if not isinstance(ref, dict) or set(ref) != {"refPath"}:
                     raise MCPError("Postcondition requires an explicit level object")
                 path = ref["refPath"]
@@ -71,7 +81,11 @@ def validate_assertions(checks: Any, count: int, level: str) -> list[list[dict[s
                     if int(alias[1]) > index:
                         raise MCPError("Postcondition cannot reference a future operation")
                     continue
-                if (
+                is_created_material = toolset == MATERIAL_INSTANCE and any(
+                    isinstance(path, str) and (path == asset or path.startswith(asset + "."))
+                    for asset in (allowed_assets or set())
+                )
+                if not is_created_material and (
                     not isinstance(path, str)
                     or not path.startswith(prefix)
                     or any(x in path for x in ("..", "\\", "\x00"))
@@ -86,6 +100,8 @@ def verify_assertions(
     groups: list[list[dict[str, Any]]],
     results: list[Any] | None = None,
     level: str | None = None,
+    *,
+    allowed_assets: set[str] | None = None,
 ) -> None:
     """Evaluate exact results, including native JSON-string property responses."""
     for group in groups:
@@ -104,7 +120,11 @@ def verify_assertions(
                     resolved = results[index]
                     prefix = level + "." + level.rsplit("/", 1)[-1] + ":PersistentLevel."
                     path = resolved.get("refPath") if isinstance(resolved, dict) else None
-                    if (
+                    is_created_material = check["toolset_name"] == MATERIAL_INSTANCE and any(
+                        isinstance(path, str) and (path == asset or path.startswith(asset + "."))
+                        for asset in (allowed_assets or set())
+                    )
+                    if not is_created_material and (
                         not isinstance(path, str)
                         or not path.startswith(prefix)
                         or any(x in path for x in ("..", "\\", "\x00"))

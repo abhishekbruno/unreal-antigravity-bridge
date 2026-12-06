@@ -238,3 +238,208 @@ def test_partial_plan_cannot_resume_after_world_reload(tmp_path):
         with pytest.raises(MCPError, match="reconciliation"):
             candidate.execute(session, save)
     assert session.client.call.call_count == 1
+
+
+def test_phase_e_multi_op_material_and_actor_pipeline(tmp_path):
+    path, _, project, engine, session = setup_plan(tmp_path)
+    mi_asset = "/Game/Materials/MI_PhaseE"
+    mi_obj = "/Game/Materials/MI_PhaseE.MI_PhaseE"
+    cube_ref = f"{LEVEL}.Map:PersistentLevel.HeroCube_1"
+    ops = [
+        CALL,
+        {
+            "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+            "tool_name": "create",
+            "arguments": {
+                "folder_path": "/Game/Materials",
+                "asset_name": "MI_PhaseE",
+                "parent": {"refPath": "/Engine/BasicShapes/BasicShapeMaterial"},
+            },
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+            "tool_name": "set_vector_parameter",
+            "arguments": {
+                "instance": {"refPath": "$result:1"},
+                "name": "BaseColor",
+                "value": {"r": 0.9, "g": 0.2, "b": 0.1, "a": 1.0},
+            },
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.object.ObjectTools",
+            "tool_name": "set_properties",
+            "arguments": {
+                "instance": {"refPath": "$result:0.StaticMeshComponent0"},
+                "values": json.dumps({"OverrideMaterials": [{"refPath": "$result:1"}]}),
+            },
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.actor.ActorTools",
+            "tool_name": "add_tag",
+            "arguments": {"actor": {"refPath": "$result:0"}, "tag": "PhaseE"},
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.asset.AssetTools",
+            "tool_name": "save_assets",
+            "arguments": {"asset_paths": [LEVEL, mi_asset]},
+        },
+    ]
+    postconditions = [
+        [
+            {
+                "toolset_name": "editor_toolset.toolsets.object.ObjectTools",
+                "tool_name": "get_properties",
+                "arguments": {
+                    "instance": {"refPath": "$result:0.StaticMeshComponent0"},
+                    "properties": ["StaticMesh"],
+                },
+                "expected": {"StaticMesh": {"refPath": "/Engine/BasicShapes/Cube.Cube"}},
+            }
+        ],
+        [
+            {
+                "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+                "tool_name": "get_scalar_parameter",
+                "arguments": {"instance": {"refPath": "$result:1"}, "name": "Roughness"},
+                "expected": 0.5,
+            }
+        ],
+        [
+            {
+                "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+                "tool_name": "get_vector_parameter",
+                "arguments": {"instance": {"refPath": "$result:1"}, "name": "BaseColor"},
+                "expected": {"r": 0.9, "g": 0.2, "b": 0.1, "a": 1},
+            }
+        ],
+        [
+            {
+                "toolset_name": "editor_toolset.toolsets.object.ObjectTools",
+                "tool_name": "get_properties",
+                "arguments": {
+                    "instance": {"refPath": "$result:0.StaticMeshComponent0"},
+                    "properties": ["OverrideMaterials"],
+                },
+                "expected": {"OverrideMaterials": [{"refPath": mi_obj}]},
+            }
+        ],
+        [
+            {
+                "toolset_name": "editor_toolset.toolsets.actor.ActorTools",
+                "tool_name": "get_label",
+                "arguments": {"actor": {"refPath": "$result:0"}},
+                "expected": "ApprovedCube",
+            }
+        ],
+        [
+            {
+                "toolset_name": "editor_toolset.toolsets.asset.AssetTools",
+                "tool_name": "is_dirty",
+                "arguments": {"asset_path": mi_asset},
+                "expected": False,
+            }
+        ],
+    ]
+    doc = {
+        "version": 2,
+        "project": str(project),
+        "engine": str(engine),
+        "level": LEVEL,
+        "operations": ops,
+        "postconditions": postconditions,
+    }
+    raw = json.dumps(doc).encode()
+    path.write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+
+    base_invoke = session.invoke.side_effect
+    material_vec = {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}
+    override_mats: list[dict[str, str]] = []
+
+    def invoke(toolset, tool_name, **kw):
+        if tool_name == "get_properties":
+            if kw["properties"] == ["StaticMesh"]:
+                return json.dumps({"StaticMesh": {"refPath": "/Engine/BasicShapes/Cube.Cube"}})
+            if kw["properties"] == ["OverrideMaterials"]:
+                return json.dumps({"OverrideMaterials": override_mats})
+        if tool_name == "get_scalar_parameter":
+            return 0.5
+        if tool_name == "get_vector_parameter":
+            return dict(material_vec)
+        if tool_name == "get_label":
+            return "ApprovedCube"
+        return base_invoke(toolset, tool_name, **kw)
+
+    session.invoke.side_effect = invoke
+    dispatched_calls: list[dict] = []
+
+    def dispatch(method, payload):
+        assert method == "call_tool"
+        dispatched_calls.append(payload)
+        if payload["tool_name"] == "add_to_scene_from_asset":
+            return {"content": [{"type": "text", "text": json.dumps({"returnValue": {"refPath": cube_ref}})}]}
+        if payload["tool_name"] == "create":
+            return {"content": [{"type": "text", "text": json.dumps({"returnValue": {"refPath": mi_obj}})}]}
+        if payload["tool_name"] == "set_vector_parameter":
+            material_vec.update(payload["arguments"]["value"])
+        if payload["tool_name"] == "set_properties":
+            override_mats[:] = json.loads(payload["arguments"]["values"])["OverrideMaterials"]
+        return {"content": []}
+
+    session.client.call.side_effect = dispatch
+
+    plan = MutationPlan(path, digest, project, engine)
+    for op in ops:
+        plan.execute(session, op)
+        state = plan.reconcile(session)
+    assert state["status"] == "complete"
+    assert dispatched_calls[2]["arguments"]["instance"]["refPath"] == mi_obj
+    assert dispatched_calls[3]["arguments"]["instance"]["refPath"] == f"{cube_ref}.StaticMeshComponent0"
+    assert json.loads(dispatched_calls[3]["arguments"]["values"]) == {
+        "OverrideMaterials": [{"refPath": mi_obj}]
+    }
+    assert dispatched_calls[4]["arguments"]["actor"]["refPath"] == cube_ref
+    assert dispatched_calls[5]["arguments"]["asset_paths"] == [LEVEL, mi_asset]
+
+
+@pytest.mark.parametrize(
+    "bad_op",
+    [
+        {
+            "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+            "tool_name": "set_vector_parameter",
+            "arguments": {
+                "instance": {"refPath": "/Game/Unrelated/MI_Other.MI_Other"},
+                "name": "BaseColor",
+                "value": {"r": 1, "g": 0, "b": 0, "a": 1},
+            },
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.material_instance.MaterialInstanceTools",
+            "tool_name": "create",
+            "arguments": {
+                "folder_path": "/Engine/Forbidden",
+                "asset_name": "MI_Evil",
+                "parent": {"refPath": "/Engine/BasicShapes/BasicShapeMaterial"},
+            },
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.actor.ActorTools",
+            "tool_name": "add_tag",
+            "arguments": {"actor": {"refPath": "$result:0"}, "tag": "SelfRef"},
+        },
+        {
+            "toolset_name": "editor_toolset.toolsets.asset.AssetTools",
+            "tool_name": "save_assets",
+            "arguments": {"asset_paths": ["/Game/Unrelated/Asset"]},
+        },
+    ],
+)
+def test_out_of_scope_material_and_future_refs_rejected(tmp_path, bad_op):
+    path, _, project, engine, _ = setup_plan(tmp_path)
+    doc = json.loads(path.read_text())
+    doc["operations"] = [bad_op]
+    raw = json.dumps(doc).encode()
+    path.write_bytes(raw)
+    with pytest.raises(MCPError):
+        MutationPlan(path, hashlib.sha256(raw).hexdigest(), project, engine)
