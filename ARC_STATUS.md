@@ -1,5 +1,11 @@
 # ARC Status — Unreal Antigravity Bridge
 
+Latest 2026-12-07 correction: **360 local tests passed** after fixing plan-created
+material dirty-package reconciliation and adding four negative cases. Prior
+356-test counts below describe the baseline. Current live certification is still
+**PARTIAL**; see the latest runtime checkpoint.
+
+
 - **Current Arc:** ARC 01
 - **Current Branch:** `arc/01-runtime-certification` (branched from synchronized `main` at `da9b9f8`, PR #1 merge of `integration/unified-main` `a9e45a3` into `a601d85`)
 - **Phase 01 / Stabilization / Consolidation Status:** **MERGED TO `main` — Phases B, C & Phase E Engineering Implemented (`356` Offline Tests Passing); Native Plugin Reinstall & Live Benchmarks D–G Open** (`356` mocked/local tests passed on `arc/01-runtime-certification`; unified `WorkflowOrchestrator`, guarded `bootstrap_level`/`set_startup_map`, and multi-op `MaterialInstanceTools`/`$result` plan scoping complete in source; native plugin ZIP rebuild ready for Antigravity reload against `Cube.uproject` on port `51022`)

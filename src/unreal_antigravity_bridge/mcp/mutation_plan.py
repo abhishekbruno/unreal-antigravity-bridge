@@ -281,7 +281,19 @@ class MutationPlan:
 
     def _world(self, session: Any, state: dict[str, Any]) -> dict[str, Any]:
         session.verify_identity(self.project, self.engine)
-        world = inspect_world(session, self.level)
+        # Only returned, prior creations qualify, never future plan targets.
+        references = state.get("results", [])
+        index = state.get("next", 0)
+        allowed = frozenset(
+            asset
+            for asset, step in self._created_asset_steps.items()
+            if type(index) is int
+            and isinstance(references, list)
+            and step < index
+            and step < len(references)
+            and references[step] == {"refPath": asset + "." + asset.rsplit("/", 1)[-1]}
+        )
+        world = inspect_world(session, self.level, allowed_dirty_assets=allowed)
         if self.approved_world is not None and self.approved_world != lifecycle(world):
             raise MCPError("Editor/world differs from the human-reviewed approval")
         if state.get("world") is not None and state["world"] != lifecycle(world):
@@ -361,6 +373,11 @@ class MutationPlan:
             state["world"] = lifecycle(world)
             _, schema = session.tool(dispatched["toolset_name"], dispatched["tool_name"])
             validate_inputs(schema["inputSchema"], dispatched["arguments"])
+            if (dispatched["toolset_name"], dispatched["tool_name"]) == (MATERIAL_INSTANCE, "create"):
+                args = dispatched["arguments"]
+                asset = f"{args['folder_path']}/{args['asset_name']}"
+                if session.invoke("AssetTools", "exists", path=asset) is not False:
+                    raise MCPError("Material creation requires a proven absent asset")
             if index == 0:
                 if world["dirtyPackages"]:
                     raise MCPError("Approved level must be clean before snapshot")

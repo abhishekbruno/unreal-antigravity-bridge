@@ -7,7 +7,9 @@ from unreal_antigravity_bridge.errors import MCPError
 WORLD_TOOLSET = "AntigravityWorldState.BridgeWorldStateToolset"
 
 
-def inspect_world(session: Any, level: str) -> dict[str, Any]:
+def inspect_world(
+    session: Any, level: str, *, allowed_dirty_assets: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     """Require proven single-package coverage, stopped PIE and no unrelated dirtiness."""
     try:
         state = session.invoke(WORLD_TOOLSET, "GetWorldState")
@@ -33,7 +35,9 @@ def inspect_world(session: Any, level: str) -> dict[str, Any]:
     ):
         raise MCPError("Unsafe or unknown world coverage; scene writes disabled")
     dirty = state.get("dirtyPackages")
-    if not isinstance(dirty, list) or any(not isinstance(p, str) or p != level for p in dirty):
+    if not isinstance(dirty, list) or any(
+        not isinstance(p, str) or (p != level and p not in allowed_dirty_assets) for p in dirty
+    ):
         raise MCPError("Unrelated dirty packages or unknown package state")
     return state
 

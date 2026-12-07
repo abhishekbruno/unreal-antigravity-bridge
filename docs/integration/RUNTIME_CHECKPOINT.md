@@ -1,3 +1,31 @@
+# Current checkpoint — 2026-12-07
+
+Status: PARTIAL / UNCERTIFIED. This entry supersedes the historical entries below.
+
+- Baseline inspected: `080c60e`, branch `arc/01-runtime-certification`.
+- Fixed material-plan reconciliation to admit only exact packages returned by
+  completed prior creation steps. Future targets, unrelated dirty packages,
+  mismatched creation results and existing material assets remain blocked.
+- Regression: 360 passed in 14.56 seconds. Ruff lint and format checks passed;
+  strict plugin validation has zero errors/warnings; pip check passed.
+- These are local/mock results, not live material or gameplay certification.
+- Resumed Cube.uproject with UE 5.8 (PID 21636), verified process/project identity,
+  native MCP discovery and read-only world state at 127.0.0.1:51022. Active level
+  /Temp/Untitled_1 is clean, with PIE stopped; not yet single-package eligible.
+- Corrected 122-file plugin package installed successfully through native agy CLI.
+  Two independent builds have identical SHA-256:
+  b05972fb9a0e36a7da8a685269d15b54400f2806e23dbbc11e05b6011cc2be49.
+  Installed stdio gateway exposes 13 tools; actual human bootstrap review pending.
+- Earlier cube benchmark evidence records completed execution and no map save:
+  `live-verification/cube-operator-approval-20261206/cube-verification.json`
+  (relative to the parent workspace). The older pending-approval entry below is
+  historical and must not be used to replay the plan.
+- Remaining gates: Antigravity host activation of updated tools, human approval-window
+  interaction, live material pipeline, full human-playable arena, clean-room
+  installation/removal and certification. No paid services or remote publication.
+
+---
+
 # Latest interactive operator review checkpoint — 2026-12-06
 
 Completed source implementation of interactive native operator review, decoupled

@@ -49,7 +49,7 @@ def setup_plan(tmp_path):
                 "streamingLevelCount": 0,
                 "dirtyPackages": [],
             }
-        if name in {"IsPIERunning", "is_dirty"}:
+        if name in {"IsPIERunning", "is_dirty", "exists"}:
             return False
         if name == "get_properties":
             known = {"StreamingLevels": [], "bUseExternalActors": False, "bUseActorFolders": False}
@@ -240,7 +240,8 @@ def test_partial_plan_cannot_resume_after_world_reload(tmp_path):
     assert session.client.call.call_count == 1
 
 
-def test_phase_e_multi_op_material_and_actor_pipeline(tmp_path):
+@pytest.mark.parametrize("unsafe_state", [None, "unrelated", "future", "existing", "wrong_result"])
+def test_phase_e_multi_op_material_and_actor_pipeline(tmp_path, unsafe_state):
     path, _, project, engine, session = setup_plan(tmp_path)
     mi_asset = "/Game/Materials/MI_PhaseE"
     mi_obj = "/Game/Materials/MI_PhaseE.MI_PhaseE"
@@ -355,8 +356,13 @@ def test_phase_e_multi_op_material_and_actor_pipeline(tmp_path):
     base_invoke = session.invoke.side_effect
     material_vec = {"r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0}
     override_mats: list[dict[str, str]] = []
+    dirty_packages = []
 
     def invoke(toolset, tool_name, **kw):
+        if tool_name == "GetWorldState":
+            return {**base_invoke(toolset, tool_name, **kw), "dirtyPackages": list(dirty_packages)}
+        if tool_name == "exists":
+            return unsafe_state == "existing"
         if tool_name == "get_properties":
             if kw["properties"] == ["StaticMesh"]:
                 return json.dumps({"StaticMesh": {"refPath": "/Engine/BasicShapes/Cube.Cube"}})
@@ -377,9 +383,19 @@ def test_phase_e_multi_op_material_and_actor_pipeline(tmp_path):
         assert method == "call_tool"
         dispatched_calls.append(payload)
         if payload["tool_name"] == "add_to_scene_from_asset":
+            if unsafe_state == "future":
+                dirty_packages.append(mi_asset)
             return {"content": [{"type": "text", "text": json.dumps({"returnValue": {"refPath": cube_ref}})}]}
         if payload["tool_name"] == "create":
-            return {"content": [{"type": "text", "text": json.dumps({"returnValue": {"refPath": mi_obj}})}]}
+            dirty_packages.append(mi_asset)
+            if unsafe_state == "unrelated":
+                dirty_packages.append("/Game/UserWork")
+            result_path = "/Game/Other.Other" if unsafe_state == "wrong_result" else mi_obj
+            return {
+                "content": [{"type": "text", "text": json.dumps({"returnValue": {"refPath": result_path}})}]
+            }
+        if payload["tool_name"] == "save_assets":
+            dirty_packages.clear()
         if payload["tool_name"] == "set_vector_parameter":
             material_vec.update(payload["arguments"]["value"])
         if payload["tool_name"] == "set_properties":
@@ -389,6 +405,13 @@ def test_phase_e_multi_op_material_and_actor_pipeline(tmp_path):
     session.client.call.side_effect = dispatch
 
     plan = MutationPlan(path, digest, project, engine)
+    if unsafe_state:
+        with pytest.raises(MCPError, match="Unrelated dirty|proven absent"):
+            for op in ops:
+                plan.execute(session, op)
+                plan.reconcile(session)
+        assert len(dispatched_calls) == (1 if unsafe_state in {"future", "existing"} else 2)
+        return
     for op in ops:
         plan.execute(session, op)
         state = plan.reconcile(session)
