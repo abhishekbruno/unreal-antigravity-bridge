@@ -46,3 +46,16 @@ Save task-owned assets and levels after creation and each coherent build stage w
 - See [setup](references/setup.md) for Windows Antigravity plugin and per-project MCP setup.
 - See [operations](references/operations.md) for recovery, toolset discovery, multi-editor ports, and loopback security.
 - Use `EditorStateGuard` and `LevelTransaction` with `UnrealSession` when switching maps: duplicate/create -> save exact task-owned package -> verify clean -> guarded load -> verify active level -> reconcile actors -> save exact packages -> verify. Never call `save_assets` with an empty array, and never discard dirty startup maps.
+
+### Locally enabled automatic cube creation
+
+If the configured project has an operator-owned Saved/AntigravityBridge/automatic-cube.json policy for the active clean level, use propose_scene_plan, request_plan_review, then execute_scene_plan. A matching plan returns authorization=local_cube_policy without a dialog. Use exactly: spawn the engine cube, create a new BasicShapeMaterial instance under /Game/Materials or /Game/BridgeCertification, set its Color via $result:1, assign OverrideMaterials via $result:1 on $result:0.StaticMeshComponent0, then save [level, material package]. Include per-step readback and final is_dirty=false checks for both packages. Other plans require normal review. Stop on dirty work.
+
+### Verify persistence after creating and saving
+
+When a scene plan ends by saving its level, execute_scene_plan automatically
+reopens that exact level if native checks confirm it is clean and PIE is stopped.
+Report the returned persistence status and reopened flag. If verification is
+blocked or fails, report it separately from the completed save. Do not replay the
+creation plan or save or discard other work to force a reload. A level reopen
+verifies the saved scene and its material reference, but may reuse cached assets.

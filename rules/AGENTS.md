@@ -21,3 +21,40 @@ These always-on instructions govern Unreal Engine 5 workflows on Windows 10 and 
 - `unreal-playtest`: Bounded PIE test execution, structured state validation, and automated recovery.
 - `create-toolset`: Creating native UE C++ MCP Toolset modules cleanly with UHT-safe conventions.
 - `unreal-skill`: Authoring reusable project-specific Unreal skills inside Antigravity.
+
+## Required final output report
+
+End every Unreal task with a status: SUCCESS, PARTIAL, BLOCKED, or FAILED.
+Use SUCCESS only when the requested outputs were verified. Distinguish a
+completed save from any failed or unverified reopen or readback.
+
+For each requested output, list its name, Unreal Content Browser path, absolute
+disk file path, and absolute containing folder. For an actor placed in a level,
+report the level package and its map file and folder, since the actor may have
+no standalone file. For non-Unreal outputs, list the absolute file and folder.
+
+Report whether each output was saved and what was verified. If a path or save
+state could not be confirmed, label it unverified. If there is no saved output,
+say so and give the specific blocker or failure. Never invent paths or results.
+
+## Required failure diagnostics
+
+For PARTIAL, BLOCKED, or FAILED outcomes, report each distinct blocking error
+in execution order. Use the actual tool or engine diagnostic where available.
+Use this compact format:
+
+- Step and target: failing operation, affected asset or file, and tool name.
+- Error: exact error code and a short relevant message, with secrets redacted.
+  Include file and line only when reported by the tool.
+- Reason: explain the condition that caused the error and cite the observed
+  evidence. Label a suspected cause as suspected. If the cause is unknown,
+  say what was checked and what evidence is missing.
+- Result: which outputs were saved or verified, what is partial, and which
+  later steps were skipped because of this error.
+- Fix: give the smallest concrete correction. If a safe correction was
+  applied, report the follow-up result. Do not replay a write with an
+  uncertain outcome.
+
+Summarize repeated downstream messages under the first causal error. Separate
+warnings from failures. When all requested steps pass, report SUCCESS with the
+verified output paths and a short verification summary.

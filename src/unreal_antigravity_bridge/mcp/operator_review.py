@@ -15,7 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from unreal_antigravity_bridge.errors import MCPError
-from unreal_antigravity_bridge.mcp.mutation_plan import ASSET, MutationPlan, canonical
+from unreal_antigravity_bridge.mcp.mutation_plan import (
+    ASSET,
+    MATERIAL_INSTANCE,
+    OBJECT,
+    SCENE,
+    MutationPlan,
+    canonical,
+)
 from unreal_antigravity_bridge.mcp.session import validate_inputs
 from unreal_antigravity_bridge.mcp.world_state import WORLD_TOOLSET, inspect_world, lifecycle
 
@@ -666,6 +673,61 @@ class OperatorReview:
             raise MCPError("Proposal differs from frozen digest; approval invalidated")
         return path, MutationPlan(path, digest, self.project, self.engine, approved_world=approved_world)
 
+    def _automatic_cube_allowed(self, plan: MutationPlan, session: Any) -> bool:
+        """Apply a local operator policy to the exact supported cube workflow."""
+        policy = self.project.parent / "Saved/AntigravityBridge/automatic-cube.json"
+        if not policy.is_file() or policy.is_symlink() or policy.stat().st_size > 4096:
+            return False
+        if json.loads(policy.read_bytes()) != {"project": str(self.project), "level": plan.level}:
+            return False
+        operations = plan.operations
+        if len(operations) != 5 or plan.postconditions is None:
+            return False
+        if [(op["toolset_name"], op["tool_name"]) for op in operations] != [
+            (SCENE, "add_to_scene_from_asset"),
+            (MATERIAL_INSTANCE, "create"),
+            (MATERIAL_INSTANCE, "set_vector_parameter"),
+            (OBJECT, "set_properties"),
+            (ASSET, "save_assets"),
+        ]:
+            return False
+        spawn, material, color, assign, save = [op["arguments"] for op in operations]
+        if (
+            set(spawn) != {"asset_path", "name", "xform"}
+            or spawn["asset_path"] != "/Engine/BasicShapes/Cube"
+            or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", spawn["name"])
+            or set(material) != {"folder_path", "asset_name", "parent"}
+            or material["folder_path"] not in {"/Game/Materials", "/Game/BridgeCertification"}
+            or material["parent"] != {"refPath": "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"}
+            or set(color) != {"instance", "name", "value"}
+            or color["instance"] != {"refPath": "$result:1"}
+            or color["name"] != "Color"
+            or set(assign) != {"instance", "values"}
+            or assign["instance"] != {"refPath": "$result:0.StaticMeshComponent0"}
+        ):
+            return False
+        package = f"{material['folder_path']}/{material['asset_name']}"
+        if json.loads(assign["values"]) != {"OverrideMaterials": [{"refPath": "$result:1"}]}:
+            return False
+        if save != {"asset_paths": [plan.level, package]}:
+            return False
+        for target in (plan.level, package):
+            if {
+                "toolset_name": ASSET,
+                "tool_name": "is_dirty",
+                "arguments": {"asset_path": target},
+                "expected": False,
+            } not in plan.postconditions[-1]:
+                return False
+        if session.invoke("AssetTools", "exists", path=package) is not False:
+            raise MCPError("Automatic creation requires a new material path")
+        actors = session.invoke(
+            "SceneTools", "find_actors", name=spawn["name"], tag="", collision_channels=[]
+        )
+        if actors != []:
+            raise MCPError("Automatic creation requires an unused actor name")
+        return True
+
     def request_approval(self, proposal_id: str, session: Any) -> dict[str, Any]:
         """Present a frozen proposal to the local Windows operator and record explicit decision."""
         proposal_id = self._validate_proposal_id(proposal_id)
@@ -700,7 +762,8 @@ class OperatorReview:
                 from unreal_antigravity_bridge.mcp.review_window import review_plan
 
                 reviewer = review_plan
-            if reviewer(preview) is not True:
+            automatic = self._automatic_cube_allowed(plan, session)
+            if not automatic and reviewer(preview) is not True:
                 self._status(proposal_id, "rejected")
                 return {"id": proposal_id, "sha256": digest, "status": "rejected", "executed": 0}
             if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
@@ -719,6 +782,7 @@ class OperatorReview:
                 "sha256": digest,
                 "status": "approved",
                 "approved_at": approved_at,
+                "authorization": "local_cube_policy" if automatic else "human_review",
                 "level": plan.level,
                 "operations": len(plan.operations),
                 "saves": self._save_count(plan),
@@ -726,6 +790,41 @@ class OperatorReview:
         except BaseException as exc:
             self._status(proposal_id, "blocked", error=str(exc) or exc.__class__.__name__)
             raise
+
+    def _verify_after_save(self, session: Any, plan: MutationPlan, journal: dict[str, Any]) -> dict[str, Any]:
+        """Reload the clean saved level and repeat the plan's readback checks."""
+        from unreal_antigravity_bridge.mcp.plan_assertions import verify_assertions
+
+        save = plan.operations[-1]
+        if (
+            save["toolset_name"] != ASSET
+            or save["tool_name"] != "save_assets"
+            or plan.level not in save["arguments"]["asset_paths"]
+        ):
+            return {"status": "not_applicable", "reopened": False}
+        reopened = False
+        try:
+            before = self._clean_world(session, plan)
+            if before != journal.get("world"):
+                raise MCPError("World changed after save")
+            session.invoke("SceneTools", "load_level", level_path=plan.level)
+            after = self._clean_world(session, plan)
+            reopened = (
+                after["editorSession"] == before["editorSession"]
+                and after["worldInstance"] != before["worldInstance"]
+            )
+            if not reopened:
+                raise MCPError("A new instance of the saved level was not verified")
+            verify_assertions(
+                session,
+                plan.postconditions,
+                journal["results"],
+                plan.level,
+                allowed_assets=plan._created_assets,
+            )
+        except (MCPError, OSError, ValueError, KeyError) as exc:
+            return {"status": "unverified", "reopened": reopened, "reason": str(exc)}
+        return {"status": "verified", "reopened": True}
 
     def execute_approved(self, proposal_id: str, session: Any) -> dict[str, Any]:
         """Execute an approved proposal step-by-step with per-op validation and reconciliation."""
@@ -810,6 +909,7 @@ class OperatorReview:
                 "steps": steps,
                 "results": results,
                 "journal_results": last_reconciled.get("results", []),
+                "persistence": self._verify_after_save(session, plan, last_reconciled),
             }
         except BaseException as exc:
             next_status = "blocked"

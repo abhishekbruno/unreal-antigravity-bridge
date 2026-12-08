@@ -86,3 +86,27 @@ python scripts/validate_plugin.py --strict
 - [ROADMAP.md](ROADMAP.md) — ARC 01 & ARC 02 milestones
 - [CHANGELOG.md](CHANGELOG.md) — Consolidated release and migration history
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Preserved MIT and Apache-2.0 upstream notices
+
+### Automatic cube creation for a dedicated test project
+
+Automatic creation is disabled by default. To opt in, place
+`Saved/AntigravityBridge/automatic-cube.json` in the selected Unreal project
+directory. Set `project` to the resolved absolute .uproject path and `level`
+to the saved level package, for example:
+
+```json
+{
+  "project": "D:\\UnrealProjects\\Sandbox\\Sandbox.uproject",
+  "level": "/Game/Automation/TestLevel"
+}
+```
+
+Configure the same saved level as the Unreal Editor startup map. The policy
+covers one built-in cube, a new material instance and color, its assignment,
+and an explicit save of only those packages. The level must already be active
+and clean. Other plans use operator review. Remove the local policy to disable
+this mode. Keep this file out of shared source control.
+
+After a plan saves its level, the gateway attempts a clean reopen and repeats
+the plan readback. The result reports persistence separately from the completed
+save. A level reopen may reuse cached material assets.
