@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from unreal_antigravity_bridge.project.configure import backup, guard_listener_overrides, ini_content
 
@@ -268,3 +271,147 @@ def main(argv: list[str] | None = None) -> int:
     print("Run `python scripts/doctor.py --project <path.uproject> --engine <UE_root>` after launch.")
     print(f"SECURITY: keep port {args.port} bound to 127.0.0.1; commit/back up before bulk edits.")
     return 0
+
+
+_SYNC_EXCLUDED = {"__pycache__", "Binaries", "Intermediate", "Saved", ".git", ".venv"}
+
+
+def _collect_plugin_tree_hashes(root: Path, *, include_src: bool = True) -> dict[str, str]:
+    """Collect normalized SHA-256 checksums across plugin bundle artifacts under *root*."""
+    hashes: dict[str, str] = {}
+    if not root.is_dir():
+        return hashes
+    for fname in (
+        *BUNDLE_FILES,
+        "scripts/antigravity_hook.py",
+        "scripts/inspection_gateway.py",
+        "scripts/build_world_state.ps1",
+    ):
+        p = root / fname
+        if p.is_file():
+            hashes[fname] = hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    dirs = list(BUNDLE_DIRS) + (["src/unreal_antigravity_bridge"] if include_src else [])
+    for folder in dirs:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for item in sorted(base.rglob("*")):
+            rel = item.relative_to(root)
+            if any(part in _SYNC_EXCLUDED for part in rel.parts) or item.suffix == ".pyc":
+                continue
+            if item.is_file():
+                hashes[rel.as_posix()] = hashlib.sha256(item.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return hashes
+
+
+def detect_plugin_file_locks(
+    target_dir: Path,
+    *,
+    process_rows: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Detect active Windows processes referencing *target_dir* or plugin gateway scripts."""
+    norm_target = str(target_dir.resolve()).lower().replace("/", "\\")
+    rows = process_rows
+    if rows is None:
+        cmd = (
+            "$rows = @(Get-CimInstance Win32_Process | ForEach-Object { "
+            "[pscustomobject]@{ProcessId=$_.ProcessId;Name=$_.Name;ExecutablePath=$_.ExecutablePath;CommandLine=$_.CommandLine} "
+            "}); ConvertTo-Json -InputObject $rows -Compress"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
+            )
+            parsed = json.loads((proc.stdout or "").strip() or "[]")
+            rows = [parsed] if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+        except (OSError, subprocess.SubprocessError, ValueError):
+            rows = []
+
+    locks: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        cmdline = str(row.get("CommandLine") or "")
+        exe = str(row.get("ExecutablePath") or "")
+        norm_cmd = cmdline.lower().replace("/", "\\")
+        norm_exe = exe.lower().replace("/", "\\")
+        # Ignore this inspection subshell itself if spawned just to list processes.
+        if "Get-CimInstance Win32_Process" in cmdline:
+            continue
+        if (
+            norm_target in norm_cmd
+            or norm_target in norm_exe
+            or ("inspection_gateway.py" in norm_cmd and PLUGIN_NAME in norm_cmd)
+        ):
+            locks.append(
+                {
+                    "pid": row.get("ProcessId"),
+                    "name": row.get("Name"),
+                    "executable": exe,
+                    "command_line": cmdline,
+                }
+            )
+    return locks
+
+
+def verify_plugin_parity(source_root: Path, installed_root: Path) -> dict[str, Any]:
+    """Compare SHA-256 digests of distributable plugin files between *source_root* and *installed_root*."""
+    src_hashes = _collect_plugin_tree_hashes(source_root)
+    dst_hashes = _collect_plugin_tree_hashes(installed_root)
+    missing = sorted(k for k in src_hashes if k not in dst_hashes)
+    extra = sorted(k for k in dst_hashes if k not in src_hashes)
+    mismatched = sorted(k for k in src_hashes if k in dst_hashes and src_hashes[k] != dst_hashes[k])
+    matching = len(src_hashes) - len(missing) - len(mismatched)
+    return {
+        "in_sync": not missing and not mismatched and not extra,
+        "total_source_files": len(src_hashes),
+        "matching_files": matching,
+        "missing_in_installed": missing,
+        "mismatched": mismatched,
+        "extra_in_installed": extra,
+    }
+
+
+def safe_update_plugin(
+    source_root: Path,
+    installed_root: Path,
+    *,
+    process_rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Preflight Windows file locks before updating *installed_root* and verify post-copy parity."""
+    locks = detect_plugin_file_locks(installed_root, process_rows=process_rows)
+    if locks:
+        return {
+            "status": "blocked_by_lock",
+            "installed_root": str(installed_root),
+            "locking_processes": locks,
+            "remediation": [
+                "Close or disconnect active inspection_gateway.py / Antigravity MCP sessions holding plugin files.",
+                "Re-run plugin update or `agy plugin install <bundle>` once locks are released.",
+            ],
+        }
+
+    src_hashes = _collect_plugin_tree_hashes(source_root)
+    installed_root.mkdir(parents=True, exist_ok=True)
+    updated_count = 0
+    for rel_posix in sorted(src_hashes):
+        src_file = source_root / rel_posix
+        dst_file = installed_root / rel_posix
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        if (
+            not dst_file.exists()
+            or hashlib.sha256(dst_file.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            != src_hashes[rel_posix]
+        ):
+            shutil.copy2(src_file, dst_file)
+            updated_count += 1
+    parity = verify_plugin_parity(source_root, installed_root)
+    return {
+        "status": "updated" if parity["in_sync"] else "incomplete",
+        "updated_files": updated_count,
+        "parity": parity,
+    }

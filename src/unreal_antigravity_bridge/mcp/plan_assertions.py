@@ -11,14 +11,31 @@ ACTOR = "editor_toolset.toolsets.actor.ActorTools"
 OBJECT = "editor_toolset.toolsets.object.ObjectTools"
 ASSET = "editor_toolset.toolsets.asset.AssetTools"
 MATERIAL_INSTANCE = "editor_toolset.toolsets.material_instance.MaterialInstanceTools"
+BLUEPRINT = "editor_toolset.toolsets.blueprint.BlueprintTools"
+UMG = "UMGToolSet.UMGToolSet"
+CONFIG = "ConfigSettingsToolset.ConfigSettingsToolset"
 READS = {
     (ACTOR, "get_label"),
     (ACTOR, "get_actor_transform"),
+    (ACTOR, "get_tags"),
+    (ACTOR, "has_tag"),
+    (ACTOR, "get_components"),
     (OBJECT, "get_properties"),
     (ASSET, "is_dirty"),
+    (ASSET, "exists"),
     (MATERIAL_INSTANCE, "get_vector_parameter"),
     (MATERIAL_INSTANCE, "get_scalar_parameter"),
+    (BLUEPRINT, "get_parent"),
+    (BLUEPRINT, "list_variables"),
+    (BLUEPRINT, "list_functions"),
+    (BLUEPRINT, "list_graphs"),
+    (BLUEPRINT, "read_graph_dsl"),
+    (BLUEPRINT, "get_default_object"),
+    (UMG, "GetWidgetTreeDepth"),
+    (UMG, "GetWidgetDescription"),
+    (CONFIG, "GetSectionPropertyValues"),
 }
+_ASSET_SCOPED_TOOLSETS = {MATERIAL_INSTANCE, BLUEPRINT, UMG}
 
 
 def _normalize_json(value: Any) -> Any:
@@ -65,10 +82,28 @@ def validate_assertions(
             if not isinstance(args, dict):
                 raise MCPError("Invalid postcondition arguments")
             if toolset == ASSET:
-                if args.get("asset_path") not in valid_assets:
+                asset_key = "path" if name == "exists" else "asset_path"
+                if args.get(asset_key) not in valid_assets:
                     raise MCPError("Postcondition package differs from approved level")
+            elif toolset == CONFIG:
+                if args.get("containerName") != "Project" or args.get("sectionName") not in {
+                    "Maps",
+                    "InputSettings",
+                }:
+                    raise MCPError("Postcondition config section is outside approved scope")
             else:
-                ref = args.get("instance" if toolset in {OBJECT, MATERIAL_INSTANCE} else "actor")
+                arg_key = (
+                    "widgetBlueprint"
+                    if toolset == UMG
+                    else "graph"
+                    if (toolset, name) == (BLUEPRINT, "read_graph_dsl")
+                    else "blueprint"
+                    if toolset == BLUEPRINT
+                    else "instance"
+                    if toolset in {OBJECT, MATERIAL_INSTANCE}
+                    else "actor"
+                )
+                ref = args.get(arg_key)
                 if not isinstance(ref, dict) or set(ref) != {"refPath"}:
                     raise MCPError("Postcondition requires an explicit level object")
                 path = ref["refPath"]
@@ -81,11 +116,12 @@ def validate_assertions(
                     if int(alias[1]) > index:
                         raise MCPError("Postcondition cannot reference a future operation")
                     continue
-                is_created_material = toolset == MATERIAL_INSTANCE and any(
-                    isinstance(path, str) and (path == asset or path.startswith(asset + "."))
+                is_created_asset = (toolset in _ASSET_SCOPED_TOOLSETS or toolset == OBJECT) and any(
+                    isinstance(path, str)
+                    and (path == asset or path.startswith(asset + ".") or path.startswith(asset + ":"))
                     for asset in (allowed_assets or set())
                 )
-                if not is_created_material and (
+                if not is_created_asset and (
                     not isinstance(path, str)
                     or not path.startswith(prefix)
                     or any(x in path for x in ("..", "\\", "\x00"))
@@ -107,7 +143,7 @@ def verify_assertions(
     for group in groups:
         for check in group:
             arguments = deepcopy(check["arguments"])
-            for key in ("actor", "instance"):
+            for key in ("actor", "instance", "blueprint", "widgetBlueprint", "graph", "node", "component"):
                 ref = arguments.get(key)
                 if not isinstance(ref, dict):
                     continue
@@ -119,12 +155,25 @@ def verify_assertions(
                         raise MCPError("Approved result reference is unavailable")
                     resolved = results[index]
                     prefix = level + "." + level.rsplit("/", 1)[-1] + ":PersistentLevel."
-                    path = resolved.get("refPath") if isinstance(resolved, dict) else None
-                    is_created_material = check["toolset_name"] == MATERIAL_INSTANCE and any(
-                        isinstance(path, str) and (path == asset or path.startswith(asset + "."))
+                    if (
+                        suffix
+                        and isinstance(resolved, dict)
+                        and isinstance(resolved.get(suffix), dict)
+                        and isinstance(resolved[suffix].get("refPath"), str)
+                    ):
+                        path = resolved[suffix]["refPath"]
+                        suffix = None
+                    else:
+                        path = resolved.get("refPath") if isinstance(resolved, dict) else None
+                    is_created_asset = (
+                        check["toolset_name"] in _ASSET_SCOPED_TOOLSETS
+                        or check["toolset_name"] in {OBJECT, ACTOR}
+                    ) and any(
+                        isinstance(path, str)
+                        and (path == asset or path.startswith(asset + ".") or path.startswith(asset + ":"))
                         for asset in (allowed_assets or set())
                     )
-                    if not is_created_material and (
+                    if not is_created_asset and (
                         not isinstance(path, str)
                         or not path.startswith(prefix)
                         or any(x in path for x in ("..", "\\", "\x00"))

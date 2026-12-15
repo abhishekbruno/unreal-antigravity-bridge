@@ -15,13 +15,21 @@ Status: PARTIAL / UNCERTIFIED. This entry supersedes the historical entries belo
 - Corrected 122-file plugin package installed successfully through native agy CLI.
   Two independent builds have identical SHA-256:
   b05972fb9a0e36a7da8a685269d15b54400f2806e23dbbc11e05b6011cc2be49.
-  Installed stdio gateway exposes 13 tools; actual human bootstrap review pending.
+  Installed stdio gateway exposes 13 tools. Actual human bootstrap approval passed.
+- Human-approved five-cube plan (6 operations) and material plan (4 operations)
+  both completed through the installed guarded stdio gateway. Exact labels,
+  transforms, material color/assignment and saved state survived a real map reload.
+- Native Antigravity inference verified the updated tools, clean world and completed
+  material proposal (conversation f4108d8e-41f2-4476-a3e1-b83211fd3978).
+- Arena fixture reopened in the original BridgeVerification project without saving
+  it. Startup, damage, loss and clean shutdown passed. Runtime RestartRequested
+  property is not writable through ObjectTools; keyboard restart acceptance pending.
+  A second PIE session is active for actual player input verification.
 - Earlier cube benchmark evidence records completed execution and no map save:
   `live-verification/cube-operator-approval-20261206/cube-verification.json`
   (relative to the parent workspace). The older pending-approval entry below is
   historical and must not be used to replay the plan.
-- Remaining gates: Antigravity host activation of updated tools, human approval-window
-  interaction, live material pipeline, full human-playable arena, clean-room
+- Remaining gates: full human-playable arena acceptance, clean-room
   installation/removal and certification. No paid services or remote publication.
 
 ---

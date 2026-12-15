@@ -52,6 +52,20 @@ class PlaytestTests(unittest.TestCase):
             self.assertEqual(len(res["warnings"]), 1)
             self.assertEqual(len(res["gameplay_events"]), 2)
 
+    def test_inspect_log_telemetry_captures_blueprint_user_signals(self):
+        with tempfile.TemporaryDirectory() as temp:
+            log_file = Path(temp) / "Signal.log"
+            log_file.write_text(
+                "LogInit: Display: Starting game.\n"
+                "LogBlueprintUserMessages: [BP_VerificationActor_C_0] UAB_VERIFICATION_ACTOR_ACTIVE\n"
+                "LogEngine: Tick 1 - Game loop active.\n",
+                encoding="utf-8",
+            )
+            res = playtest.inspect_log_telemetry(log_file)
+            self.assertEqual(len(res["errors"]), 0)
+            self.assertEqual(len(res["gameplay_events"]), 1)
+            self.assertIn("UAB_VERIFICATION_ACTOR_ACTIVE", res["gameplay_events"][0])
+
     def test_run_playtest_flow(self):
         with tempfile.TemporaryDirectory() as temp:
             proj = Path(temp) / "Game.uproject"

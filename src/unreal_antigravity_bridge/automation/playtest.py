@@ -72,8 +72,8 @@ def inspect_log_telemetry(log_file: Path | None, start_offset: int = 0) -> dict[
                 errors.append(line_str)
             elif "Warning:" in line_str:
                 warnings.append(line_str)
-            if re.search(
-                r"\b(star|stars|pickup|pickups|score|gate|checkpoint|win|gameover)\b",
+            if "LogBlueprintUserMessages" in line_str or re.search(
+                r"\bUAB_[A-Z0-9_]+\b|\b(star|stars|pickup|pickups|score|gate|checkpoint|win|gameover|collectible|collected|door|health|depleted|restarted)\b",
                 line_str,
                 re.IGNORECASE,
             ):

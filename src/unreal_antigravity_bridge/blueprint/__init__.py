@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unreal_antigravity_bridge.blueprint.codegen import generate_dsl, quote
+from unreal_antigravity_bridge.blueprint.codegen import generate_dsl, generate_program_dsl, quote
 from unreal_antigravity_bridge.blueprint.mutation import AssetLock, Journal, identity, run
 from unreal_antigravity_bridge.blueprint.parser import (
     BlueprintAST,
@@ -13,29 +13,40 @@ from unreal_antigravity_bridge.blueprint.parser import (
     tokenize_dsl,
 )
 from unreal_antigravity_bridge.blueprint.spec import (
+    ALLOWED_PARENT_CLASSES,
     ALLOWED_ROOTS,
     EVENT_TYPES,
     PINS,
     ROOT,
     VALID_VAR_TYPES,
     SpecError,
+    collectible_actor_spec,
     collectible_cube_spec,
     example_spec,
     game_manager_spec,
+    health_component_spec,
+    interactive_door_benchmark_spec,
     ordered_chains,
     ordered_nodes,
     test_cube_spec,
+    validate_blueprint_spec,
     validate_spec,
+    verification_actor_spec,
 )
 from unreal_antigravity_bridge.blueprint.verify import (
     compare_graph,
     compile_and_verify,
+    parse_compiler_diagnostics,
     read_graph,
+    summarize_blueprint,
     verify_components,
+    verify_dispatchers,
+    verify_functions,
     verify_variables,
 )
 
 __all__ = [
+    "ALLOWED_PARENT_CLASSES",
     "ALLOWED_ROOTS",
     "AssetLock",
     "BlueprintAST",
@@ -46,6 +57,7 @@ __all__ = [
     "ROOT",
     "SpecError",
     "VALID_VAR_TYPES",
+    "collectible_actor_spec",
     "collectible_cube_spec",
     "compare_graph",
     "compile_and_verify",
@@ -53,17 +65,26 @@ __all__ = [
     "format_ast_markdown",
     "game_manager_spec",
     "generate_dsl",
+    "generate_program_dsl",
+    "health_component_spec",
     "identity",
+    "interactive_door_benchmark_spec",
     "ordered_chains",
     "ordered_nodes",
+    "parse_compiler_diagnostics",
     "parse_sexpr",
     "quote",
     "read_graph",
     "run",
+    "summarize_blueprint",
     "summarize_dsl",
     "test_cube_spec",
     "tokenize_dsl",
+    "validate_blueprint_spec",
     "validate_spec",
+    "verification_actor_spec",
     "verify_components",
+    "verify_dispatchers",
+    "verify_functions",
     "verify_variables",
 ]

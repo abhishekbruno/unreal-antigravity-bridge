@@ -46,3 +46,37 @@ Save task-owned assets and levels after creation and each coherent build stage w
 - See [setup](references/setup.md) for Windows Antigravity plugin and per-project MCP setup.
 - See [operations](references/operations.md) for recovery, toolset discovery, multi-editor ports, and loopback security.
 - Use `EditorStateGuard` and `LevelTransaction` with `UnrealSession` when switching maps: duplicate/create -> save exact task-owned package -> verify clean -> guarded load -> verify active level -> reconcile actors -> save exact packages -> verify. Never call `save_assets` with an empty array, and never discard dirty startup maps.
+
+### Locally enabled automatic cube creation
+
+If the configured project has an operator-owned Saved/AntigravityBridge/automatic-cube.json policy for the active clean level, use propose_scene_plan, request_plan_review, then execute_scene_plan. A matching plan returns authorization=local_cube_policy without a dialog. Use exactly: spawn the engine cube, create a new BasicShapeMaterial instance under /Game/Materials or /Game/BridgeCertification, set its Color via $result:1, assign OverrideMaterials via $result:1 on $result:0.StaticMeshComponent0, then save [level, material package]. Include per-step readback and final is_dirty=false checks for both packages. Other plans require normal review. Stop on dirty work.
+
+### Verify persistence after creating and saving
+
+When a scene plan ends by saving its level, execute_scene_plan automatically
+reopens that exact level if native checks confirm it is clean and PIE is stopped.
+Report the returned persistence status and reopened flag. If verification is
+blocked or fails, report it separately from the completed save. Do not replay the
+creation plan or save or discard other work to force a reload. A level reopen
+verifies the saved scene and its material reference, but may reuse cached assets.
+
+## Opened workspace is the project boundary
+
+Before launching Unreal or calling any project tool, identify the folder
+explicitly opened as the active Antigravity workspace. Use that folder as the
+only project boundary. Resolve canonical paths, including Windows junctions
+and symlinks. The selected .uproject and every generated file, asset, report,
+or script must be inside that boundary. The Unreal installation and installed
+bridge may be read or run as dependencies.
+
+Discover .uproject files only inside the opened folder. If none exists, report
+the opened path and stop before launching Unreal or writing files. Create a
+project there only if the user explicitly asks for project creation. If
+multiple projects exist and no in-folder target is selected, ask which one.
+
+Treat cached bindings, past conversations and running editor instances as
+untrusted for project selection. If the configured gateway or connected editor
+points to a project outside the opened folder, do not use it. Use the supported
+project binding workflow for the in-folder project or report the mismatch and
+stop. Do not fall back to any previously used project. If the workspace root
+cannot be established, ask for it instead of guessing.

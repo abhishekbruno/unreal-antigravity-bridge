@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import ntpath
@@ -9,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import suppress
 from typing import Any, BinaryIO
 
 from unreal_antigravity_bridge.errors import (
@@ -99,7 +101,74 @@ class Client:
         self.protocol: str | None = None
         self.sequence = 0
         self.transcript: list[dict[str, Any]] = []
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self._default_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self.opener = self._default_opener
+        parsed = urllib.parse.urlsplit(self.endpoint)
+        self._host = parsed.hostname or "127.0.0.1"
+        self._port = parsed.port or 80
+        self._path = parsed.path or "/mcp"
+        self._conn: http.client.HTTPConnection | None = None
+
+    def close(self) -> None:
+        """Close the persistent loopback HTTP connection, if open."""
+        if self._conn is not None:
+            with suppress(OSError):
+                self._conn.close()
+            self._conn = None
+
+    def __del__(self) -> None:
+        self.close()
+
+    def _post_keepalive(
+        self,
+        body: bytes,
+        headers: dict[str, str],
+        method: str,
+        payload: dict[str, Any],
+        entry: dict[str, Any],
+        notification: bool,
+    ) -> Any:
+        # Try existing keep-alive socket at most once if peer already closed an idle connection.
+        reused = self._conn is not None
+        for sock_attempt in range(2 if reused else 1):
+            if self._conn is None:
+                self._conn = http.client.HTTPConnection(self._host, self._port, timeout=self.timeout)
+            try:
+                self._conn.request("POST", self._path, body=body, headers=headers)
+                response = self._conn.getresponse()
+            except (http.client.HTTPException, OSError) as exc:
+                self.close()
+                if sock_attempt == 0 and reused and not notification:
+                    reused = False
+                    continue
+                raise MCPError(f"{method}: {exc}") from exc
+
+            if 300 <= response.status < 400:
+                response.read()
+                self.close()
+                raise SecurityViolationError("MCP HTTP redirect refused: " + str(response.status))
+            if response.status >= 400:
+                reason = response.reason
+                response.read()
+                if response.will_close:
+                    self.close()
+                raise MCPError(f"{method}: HTTP {response.status} {reason}")
+
+            session = response.getheader("Mcp-Session-Id")
+            if method == "initialize" and session:
+                self.session = session
+            if notification:
+                response.read()
+                entry["http_status"] = response.status
+                if response.will_close:
+                    self.close()
+                return None
+            result = read_response(response, response.getheader("Content-Type", ""), payload["id"])
+            if response.will_close:
+                self.close()
+            entry["result"] = result
+            return result
+        raise MCPError(f"{method}: closed keep-alive connection")
 
     def request(
         self,
@@ -116,7 +185,11 @@ class Client:
             payload["params"] = params
         if not notification:
             payload["id"] = self.sequence
-        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Connection": "keep-alive",
+        }
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         if self.protocol:
@@ -124,17 +197,16 @@ class Client:
 
         entry: dict[str, Any] = {"request": payload}
         self.transcript.append(entry)
-        req = urllib.request.Request(
-            self.endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
+        body = json.dumps(payload).encode("utf-8")
 
         attempts = self.max_transport_retries if retry_transient else 1
         last_exc: Exception | None = None
+        use_keepalive = self.opener is self._default_opener
         for attempt in range(1, attempts + 1):
             try:
+                if use_keepalive:
+                    return self._post_keepalive(body, headers, method, payload, entry, notification)
+                req = urllib.request.Request(self.endpoint, data=body, headers=headers, method="POST")
                 with self.opener.open(req, timeout=self.timeout) as response:
                     session = response.headers.get("Mcp-Session-Id")
                     if method == "initialize" and session:
@@ -149,6 +221,8 @@ class Client:
                 last_exc = exc
                 if isinstance(exc, SecurityViolationError) or attempt >= attempts:
                     entry["error"] = str(exc)
+                    if isinstance(exc, MCPError):
+                        raise
                     raise MCPError(f"{method}: {exc}") from exc
                 time.sleep(0.1)
 

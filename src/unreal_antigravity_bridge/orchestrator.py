@@ -17,10 +17,17 @@ from pathlib import Path
 from typing import Any
 
 from unreal_antigravity_bridge.antigravity.config import antigravity_global_dir
+from unreal_antigravity_bridge.automation.game_spec import (
+    build_arena_geometry_plan,
+    build_game_blueprint_specs,
+    build_ui_review_proposal,
+    validate_game_dependencies,
+    validate_game_spec,
+)
 from unreal_antigravity_bridge.automation.gameplay import GameplayAutomationEngine
 from unreal_antigravity_bridge.automation.playtest import run_playtest
 from unreal_antigravity_bridge.blueprint import mutation as blueprint_mutation
-from unreal_antigravity_bridge.blueprint.spec import validate_spec
+from unreal_antigravity_bridge.blueprint.spec import validate_blueprint_spec
 from unreal_antigravity_bridge.errors import MCPError
 from unreal_antigravity_bridge.intelligence.dependencies import AssetDependencyGraph
 from unreal_antigravity_bridge.intelligence.index import build_project_index
@@ -429,6 +436,10 @@ class WorkflowOrchestrator:
             engine_path=engine,
             endpoint=endpoint,
             output_path=base / "project_intelligence.json",
+            actor_limit=25,
+            asset_limit=100,
+            blueprint_limit=25,
+            include_component_classes=False,
         )
         session = UnrealSession(endpoint=endpoint, timeout=30, auto_save=False)
         session.connect(full=False)
@@ -438,6 +449,8 @@ class WorkflowOrchestrator:
             project_path=proj,
             engine_path=engine,
             db_path=str(base / "project-index.sqlite"),
+            actor_limit=40,
+            include_component_classes=False,
         )
         graph = AssetDependencyGraph()
         graph.build_from_session(session, root_folder="/Game")
@@ -486,18 +499,26 @@ class WorkflowOrchestrator:
         endpoint: str,
         spec: dict[str, Any],
         *,
+        mode: str = "apply-test",
+        allowed_roots: tuple[str, ...] | None = None,
         output_dir: Path | str | None = None,
+        max_correction_attempts: int = 2,
+        correction_callback: Any = None,
     ) -> dict[str, Any]:
         """Validate, generate DSL, compile, and verify a Blueprint spec via guarded Blueprint mutation."""
-        validated = validate_spec(spec)
+        validated = validate_blueprint_spec(spec, allowed_roots=allowed_roots)
         proj = Path(project_path).expanduser().resolve()
         out = Path(output_dir) if output_dir else proj.parent / "Saved" / "AntigravityBridge" / "Blueprints"
         return blueprint_mutation.run(
-            endpoint=endpoint,
+            validated,
+            mode=mode,
             project=proj,
             engine=Path(engine_root).expanduser().resolve(),
-            spec=validated,
-            output_dir=out,
+            endpoint=endpoint,
+            evidence_dir=out,
+            allowed_roots=allowed_roots,
+            max_correction_attempts=max_correction_attempts,
+            correction_callback=correction_callback,
         )
 
     @staticmethod
@@ -573,4 +594,81 @@ class WorkflowOrchestrator:
             "level": level_path,
             "umap_bytes": umap.stat().st_size,
             "verified_labels": list(expected_labels),
+        }
+
+    @staticmethod
+    def plan_game(
+        spec: dict[str, Any],
+        project: Path,
+        engine: Path,
+    ) -> dict[str, Any]:
+        """Validate a GameSpec and produce dependency-ordered Blueprint specs plus guarded review batches."""
+        validated = validate_game_spec(spec)
+        deps = validate_game_dependencies(validated)
+        bp_specs = build_game_blueprint_specs(validated)
+        arena_plan = build_arena_geometry_plan(
+            validated, project=str(Path(project).resolve()), engine=str(Path(engine).resolve())
+        )
+        ui_plan = build_ui_review_proposal(
+            validated, project=str(Path(project).resolve()), engine=str(Path(engine).resolve())
+        )
+        return {
+            "spec": validated,
+            "dependencies": deps,
+            "blueprint_specs": bp_specs,
+            "review_plans": {
+                "arena_geometry": arena_plan,
+                "hud_widget": ui_plan,
+            },
+        }
+
+    @staticmethod
+    def plan_game(
+        spec: dict[str, Any],
+        project: Path | str,
+        engine: Path | str,
+    ) -> dict[str, Any]:
+        """Validate a structured GameSpec and build bounded Blueprint, UI, and arena proposals."""
+        validated = validate_game_spec(spec)
+        proj_str = str(Path(project).resolve())
+        eng_str = str(Path(engine).resolve())
+        return {
+            "spec": validated,
+            "blueprint_specs": build_game_blueprint_specs(validated),
+            "ui_proposal": build_ui_review_proposal(validated, project=proj_str, engine=eng_str),
+            "arena_proposal": build_arena_geometry_plan(validated, project=proj_str, engine=eng_str),
+        }
+
+    @classmethod
+    def dispatch_game(
+        cls,
+        project: Path | str,
+        engine: Path | str,
+        endpoint: str,
+        spec: dict[str, Any],
+        *,
+        mode: str = "dry-run",
+    ) -> dict[str, Any]:
+        """Validate and dry-run or author the ordered Blueprint subsystems for a GameSpec."""
+        plan = cls.plan_game(spec, project, engine)
+        blueprint_results = [
+            cls.dispatch_blueprint(
+                project,
+                engine,
+                endpoint,
+                bp_spec,
+                mode=mode,
+                allowed_roots=(plan["spec"]["folder"],),
+            )
+            for bp_spec in plan["blueprint_specs"]
+        ]
+        return {
+            "status": "DRY_RUN"
+            if mode == "dry-run"
+            else ("SUCCESS" if all(r.get("status") == "SUCCESS" for r in blueprint_results) else "FAILED"),
+            "title": plan["spec"]["title"],
+            "level": plan["spec"]["level"],
+            "blueprints": blueprint_results,
+            "ui_proposal": plan["ui_proposal"],
+            "arena_proposal": plan["arena_proposal"],
         }

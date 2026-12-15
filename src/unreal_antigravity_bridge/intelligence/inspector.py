@@ -70,7 +70,12 @@ def inspect_toolsets(session: UnrealSession) -> dict[str, Any]:
     }
 
 
-def inspect_scene(session: UnrealSession, actor_limit: int = 100) -> dict[str, Any]:
+def inspect_scene(
+    session: UnrealSession,
+    actor_limit: int = 25,
+    *,
+    include_component_classes: bool = False,
+) -> dict[str, Any]:
     """Read-only inspection of actors in the active level."""
     current_level = session.invoke("SceneTools", "get_current_level")
     actor_refs = session.invoke("SceneTools", "find_actors", name="", tag="", collision_channels=[])
@@ -103,11 +108,12 @@ def inspect_scene(session: UnrealSession, actor_limit: int = 100) -> dict[str, A
             comp_list: list[dict[str, Any]] = []
             for comp_ref in components:
                 c_item: dict[str, Any] = {"refPath": comp_ref.get("refPath")}
-                try:
-                    c_cls = session.invoke("ObjectTools", "get_class", instance=comp_ref)
-                    c_item["class"] = c_cls.get("refPath", "") if isinstance(c_cls, dict) else str(c_cls)
-                except (MCPError, OSError, ValueError, RuntimeError, KeyError, TypeError):
-                    pass
+                if include_component_classes:
+                    try:
+                        c_cls = session.invoke("ObjectTools", "get_class", instance=comp_ref)
+                        c_item["class"] = c_cls.get("refPath", "") if isinstance(c_cls, dict) else str(c_cls)
+                    except (MCPError, OSError, ValueError, RuntimeError, KeyError, TypeError):
+                        pass
                 comp_list.append(c_item)
             actor_data["component_count"] = len(comp_list)
             actor_data["components"] = comp_list
@@ -266,8 +272,10 @@ def run_inspection(
     endpoint: str = "http://127.0.0.1:8000/mcp",
     output_path: Path | str = "reports/project_intelligence.json",
     asset_limit: int = 100,
-    actor_limit: int = 100,
+    actor_limit: int = 25,
     blueprint_limit: int = 25,
+    *,
+    include_component_classes: bool = False,
 ) -> dict[str, Any]:
     """Execute strict read-only inspection and persist structured intelligence JSON."""
     project = Path(project_path).resolve()
@@ -282,7 +290,11 @@ def run_inspection(
 
     metadata = inspect_project_metadata(session, project, engine)
     toolsets = inspect_toolsets(session)
-    scene = inspect_scene(session, actor_limit=actor_limit)
+    scene = inspect_scene(
+        session,
+        actor_limit=actor_limit,
+        include_component_classes=include_component_classes,
+    )
     assets = inspect_assets(session, root_folder="/Game", asset_limit=asset_limit)
     blueprints = inspect_blueprints(session, assets["asset_sample"], blueprint_limit=blueprint_limit)
 
