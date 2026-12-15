@@ -304,9 +304,10 @@ def test_negative_banned_dsl_unsafe_config_and_optimization_guards(tmp_path):
 
     reg = get_optimization_registry()
     opt = reg["windows-optimizer"]
-    with pytest.raises(SecurityViolationError):
-        opt.validate_target_process("msmpeng.exe")
-    with pytest.raises(SecurityViolationError):
-        opt.validate_operation_name("disable_defender")
+    action_id = opt.list_planned_actions()[0].action_id
+    with pytest.raises(SecurityViolationError, match="protected Windows/Unreal process"):
+        opt.execute_action(action_id, target_process="msmpeng.exe")
+    with pytest.raises(SecurityViolationError, match="violates mandatory Windows security policy"):
+        opt.execute_action("disable_defender")
     with pytest.raises(OptimizationNotImplementedError):
-        opt.execute_action(opt.list_planned_actions()[0].action_id)
+        opt.execute_action(action_id)

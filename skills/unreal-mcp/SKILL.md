@@ -17,6 +17,8 @@ When the user asks to create an Unreal project, game, level, or environment, tre
 
 ## Start by establishing reality
 
+Before launching the Editor or calling a project tool, apply the [opened workspace boundary](../../rules/AGENTS.md#opened-workspace-is-the-project-boundary).
+
 1. Confirm `unreal-mcp` is connected on `127.0.0.1`. If missing, perform [automatic startup](references/automatic-startup.md) first; use [setup](references/setup.md) for remaining Antigravity configuration. Never pretend tools ran.
 2. Discover available toolsets. Versions differ: recent servers may expose `list_toolsets`, `describe_toolsets`, `describe_tools`, and `call_tool`; prior builds expose `describe_toolset` instead. Inspect live schemas rather than assuming tool or parameter names.
 3. Verify project identity before mutations using `WindowsPlatformAdapter` and `UnrealSession` so the open `UnrealEditor.exe` PID, port owner, and `.uproject` match the intended project.
@@ -26,7 +28,7 @@ When the user asks to create an Unreal project, game, level, or environment, tre
 
 - Default direct `call_tool` mutations stay denied by `InspectionGateway`; never bypass the stdio gateway with direct HTTP URLs.
 - Check cleanliness first via `get_world_status`. If the editor is on a new project's `/Temp/Untitled*` map (`single_package: false`, no dirty `/Game/` edits), call `bootstrap_level` with an unused `/Game/...` path so the operator can approve creating, saving, and loading a clean non-World-Partition Basic level (plus optional startup map config). If unsaved `/Game/...` level edits exist, call `resolve_dirty_level` so the local Windows operator can explicitly choose Save, Discard & Reload, or Cancel (never save or discard silently).
-- Run bounded multi-operation scene creation under one explicit human review: `propose_scene_plan` -> `request_plan_review` -> `execute_scene_plan` (using `get_scene_proposal` to inspect status and `reconcile_scene_plan` for returned-unverified reconciliation if interrupted cleanly, or `set_startup_map` to configure Project Maps explicitly). Keep readback postconditions for every operation.
+- Run bounded multi-operation scene creation through the gateway authorization flow: `propose_scene_plan` -> `request_plan_review` -> `execute_scene_plan` (using `get_scene_proposal` to inspect status and `reconcile_scene_plan` for returned-unverified reconciliation if interrupted cleanly, or `set_startup_map` to configure Project Maps explicitly). Require explicit human review unless the locally enabled cube policy below authorizes the exact plan. Keep readback postconditions for every operation.
 
 ## Automatic saving and recovery
 
@@ -59,24 +61,3 @@ Report the returned persistence status and reopened flag. If verification is
 blocked or fails, report it separately from the completed save. Do not replay the
 creation plan or save or discard other work to force a reload. A level reopen
 verifies the saved scene and its material reference, but may reuse cached assets.
-
-## Opened workspace is the project boundary
-
-Before launching Unreal or calling any project tool, identify the folder
-explicitly opened as the active Antigravity workspace. Use that folder as the
-only project boundary. Resolve canonical paths, including Windows junctions
-and symlinks. The selected .uproject and every generated file, asset, report,
-or script must be inside that boundary. The Unreal installation and installed
-bridge may be read or run as dependencies.
-
-Discover .uproject files only inside the opened folder. If none exists, report
-the opened path and stop before launching Unreal or writing files. Create a
-project there only if the user explicitly asks for project creation. If
-multiple projects exist and no in-folder target is selected, ask which one.
-
-Treat cached bindings, past conversations and running editor instances as
-untrusted for project selection. If the configured gateway or connected editor
-points to a project outside the opened folder, do not use it. Use the supported
-project binding workflow for the in-folder project or report the mismatch and
-stop. Do not fall back to any previously used project. If the workspace root
-cannot be established, ask for it instead of guessing.

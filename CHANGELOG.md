@@ -5,6 +5,13 @@ All notable changes to **Unreal Antigravity Bridge** will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+- Validate game specifications and prepare arena geometry, Blueprint, and UI proposals for guarded execution and readback.
+- Harden runtime orchestration, gateway installation, and MCP transport while preserving loopback, project identity, and operator authorization checks.
+- Require the opened Antigravity workspace to contain the target project and generated outputs. Retain the operator-owned, narrowly scoped cube policy and post-save persistence reporting.
+- Exercise rejected Windows optimization actions through the optimizer's guarded execution entry point in the security certification suite.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
