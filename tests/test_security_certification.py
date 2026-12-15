@@ -53,7 +53,7 @@ def test_negative_wildcard_and_remote_ips_rejected(tmp_path):
 
 def test_negative_http_redirects_and_proxy_bypass_blocked():
     client = Client("http://127.0.0.1:8000/mcp")
-    assert client._parsed.hostname == "127.0.0.1"
+    assert client._host == "127.0.0.1"
     with patch.dict(
         os.environ, {"HTTP_PROXY": "http://evil.invalid:3128", "HTTPS_PROXY": "http://evil.invalid:3128"}
     ):
@@ -66,7 +66,7 @@ def test_negative_http_redirects_and_proxy_bypass_blocked():
         fake_conn.getresponse.return_value = fake_resp
         client._conn = fake_conn
         with pytest.raises(SecurityViolationError, match="redirect"):
-            client._post_keepalive({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {}})
+            client._post_keepalive(b"{}", {}, "ping", {"jsonrpc": "2.0", "id": 1}, {}, False)
 
 
 def test_negative_spoofed_editor_identity_and_pre_tool_hook_rejected(tmp_path):
@@ -91,16 +91,15 @@ def test_negative_spoofed_editor_identity_and_pre_tool_hook_rejected(tmp_path):
     assert hook_deny["decision"] == "deny"
 
     adapter = WindowsPlatformAdapter()
-    proc_list = [
-        {
-            "LocalAddress": "127.0.0.1",
-            "ProcessId": 999,
-            "ExecutablePath": str(engine / "Engine/Binaries/Win64/UnrealEditor.exe"),
-            "CommandLine": f'UnrealEditor.exe "{proj_b}" -ModelContextProtocolPort=8000',
-        }
-    ]
-    with patch(
-        "unreal_antigravity_bridge.windows.adapter.inspect_windows_port_listeners", return_value=proc_list
+    proc_row = {
+        "ProcessId": 999,
+        "ExecutablePath": str(engine / "Engine/Binaries/Win64/UnrealEditor.exe"),
+        "CommandLine": f'UnrealEditor.exe "{proj_b}" -ModelContextProtocolPort=8000',
+    }
+    proc_mock = Mock(stdout=json.dumps(proc_row), returncode=0)
+    with (
+        patch.object(adapter, "inspect_port_owner", return_value=999),
+        patch("unreal_antigravity_bridge.windows.adapter.subprocess.run", return_value=proc_mock),
     ):
         assert adapter.verify_project_identity(8000, proj_a, engine) is False
 
@@ -173,13 +172,13 @@ def test_negative_unapproved_mutation_tampering_replay_and_silent_dirty_level(tm
             "dirtyPackages": [],
         }
         if tn == "GetWorldState"
-        else False
-        if tn == "is_dirty"
-        else True
+        else (tn != "is_dirty")
     )
-    gw = InspectionGateway(session=session)
-    gw.request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    unapproved = gw.request(
+    gw = InspectionGateway(session, project, engine)
+    gw.handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}
+    )
+    unapproved = gw.handle(
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -254,11 +253,14 @@ def test_negative_unapproved_mutation_tampering_replay_and_silent_dirty_level(tm
 
 
 def test_negative_banned_dsl_unsafe_config_and_optimization_guards(tmp_path):
-    with pytest.raises(SpecError, match="Unsafe Blueprint node"):
-        validate_dsl_ast('(event EventBeginPlay ()\n  (AssetTools|DeleteAsset :path "/Game/Foo"))\n')
-    with pytest.raises(SpecError, match="Unbounded"):
+    with pytest.raises(SpecError, match="banned Blueprint call"):
         validate_dsl_ast(
-            '(event EventBeginPlay ()\n  (while true\n    (Development|PrintString :InString "loop")))\n'
+            '(event EventBeginPlay ()\n  (System|ExecuteConsoleCommand :Command "quit"))\n', "EventGraph"
+        )
+    with pytest.raises(SpecError, match="unbounded"):
+        validate_dsl_ast(
+            '(event EventBeginPlay ()\n  (while true\n    (Development|PrintString :InString "loop")))\n',
+            "EventGraph",
         )
 
     project = tmp_path / "Game.uproject"

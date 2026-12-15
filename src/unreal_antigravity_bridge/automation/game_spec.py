@@ -295,7 +295,12 @@ def validate_game_spec(spec: dict[str, Any]) -> dict[str, Any]:
     ):
         raise GameSpecError("state_machine must declare valid GAME_STATES and transitions")
     for tr in transitions:
-        if not isinstance(tr, dict) or tr.get("from") not in states or tr.get("to") not in states or not tr.get("trigger"):
+        if (
+            not isinstance(tr, dict)
+            or tr.get("from") not in states
+            or tr.get("to") not in states
+            or not tr.get("trigger")
+        ):
             raise GameSpecError(f"Invalid state machine transition: {tr!r}")
     state_machine = {
         "states": list(states),
@@ -397,7 +402,16 @@ def build_ui_review_proposal(
         if w.get("parent"):
             args["parentWidget"] = {"refPath": f"$result:{widget_indices[w['parent']]}.widget"}
         ops.append({"toolset_name": _UMG, "tool_name": "AddWidget", "arguments": args})
-        posts.append([{"toolset_name": _ASSET, "tool_name": "exists", "arguments": {"path": wbp_asset}, "expected": True}])
+        posts.append(
+            [
+                {
+                    "toolset_name": _ASSET,
+                    "tool_name": "exists",
+                    "arguments": {"path": wbp_asset},
+                    "expected": True,
+                }
+            ]
+        )
         widget_indices[w["name"]] = idx
 
         if w.get("is_variable") and w["widget_class"] != "/Script/UMG.CanvasPanel":
@@ -413,13 +427,39 @@ def build_ui_review_proposal(
                 }
             )
             posts.append(
-                [{"toolset_name": _ASSET, "tool_name": "exists", "arguments": {"path": wbp_asset}, "expected": True}]
+                [
+                    {
+                        "toolset_name": _ASSET,
+                        "tool_name": "exists",
+                        "arguments": {"path": wbp_asset},
+                        "expected": True,
+                    }
+                ]
             )
 
-    ops.append({"toolset_name": _UMG, "tool_name": "CompileWidgetBlueprint", "arguments": {"widgetBlueprint": {"refPath": "$result:0"}}})
-    posts.append([{"toolset_name": _ASSET, "tool_name": "exists", "arguments": {"path": wbp_asset}, "expected": True}])
-    ops.append({"toolset_name": _ASSET, "tool_name": "save_assets", "arguments": {"asset_paths": [wbp_asset]}})
-    posts.append([{"toolset_name": _ASSET, "tool_name": "is_dirty", "arguments": {"asset_path": wbp_asset}, "expected": False}])
+    ops.append(
+        {
+            "toolset_name": _UMG,
+            "tool_name": "CompileWidgetBlueprint",
+            "arguments": {"widgetBlueprint": {"refPath": "$result:0"}},
+        }
+    )
+    posts.append(
+        [{"toolset_name": _ASSET, "tool_name": "exists", "arguments": {"path": wbp_asset}, "expected": True}]
+    )
+    ops.append(
+        {"toolset_name": _ASSET, "tool_name": "save_assets", "arguments": {"asset_paths": [wbp_asset]}}
+    )
+    posts.append(
+        [
+            {
+                "toolset_name": _ASSET,
+                "tool_name": "is_dirty",
+                "arguments": {"asset_path": wbp_asset},
+                "expected": False,
+            }
+        ]
+    )
 
     return {
         "version": 2,
@@ -452,11 +492,36 @@ def build_arena_geometry_plan(
     zero_rot = {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}
 
     primitives: list[tuple[str, str, dict[str, float], dict[str, float]]] = [
-        ("Arena_Floor", "/Engine/BasicShapes/Cube.Cube", {"x": 0.0, "y": 0.0, "z": -50.0}, {"x": sx, "y": sy, "z": 1.0}),
-        ("Arena_Wall_North", "/Engine/BasicShapes/Cube.Cube", {"x": half_w, "y": 0.0, "z": wall_z}, {"x": 1.0, "y": sy, "z": sz_wall}),
-        ("Arena_Wall_South", "/Engine/BasicShapes/Cube.Cube", {"x": -half_w, "y": 0.0, "z": wall_z}, {"x": 1.0, "y": sy, "z": sz_wall}),
-        ("Arena_Wall_East", "/Engine/BasicShapes/Cube.Cube", {"x": 0.0, "y": half_d, "z": wall_z}, {"x": sx, "y": 1.0, "z": sz_wall}),
-        ("Arena_Wall_West", "/Engine/BasicShapes/Cube.Cube", {"x": 0.0, "y": -half_d, "z": wall_z}, {"x": sx, "y": 1.0, "z": sz_wall}),
+        (
+            "Arena_Floor",
+            "/Engine/BasicShapes/Cube.Cube",
+            {"x": 0.0, "y": 0.0, "z": -50.0},
+            {"x": sx, "y": sy, "z": 1.0},
+        ),
+        (
+            "Arena_Wall_North",
+            "/Engine/BasicShapes/Cube.Cube",
+            {"x": half_w, "y": 0.0, "z": wall_z},
+            {"x": 1.0, "y": sy, "z": sz_wall},
+        ),
+        (
+            "Arena_Wall_South",
+            "/Engine/BasicShapes/Cube.Cube",
+            {"x": -half_w, "y": 0.0, "z": wall_z},
+            {"x": 1.0, "y": sy, "z": sz_wall},
+        ),
+        (
+            "Arena_Wall_East",
+            "/Engine/BasicShapes/Cube.Cube",
+            {"x": 0.0, "y": half_d, "z": wall_z},
+            {"x": sx, "y": 1.0, "z": sz_wall},
+        ),
+        (
+            "Arena_Wall_West",
+            "/Engine/BasicShapes/Cube.Cube",
+            {"x": 0.0, "y": -half_d, "z": wall_z},
+            {"x": sx, "y": 1.0, "z": sz_wall},
+        ),
     ]
     for obs in arena["obstacles"]:
         primitives.append((obs["label"], "/Engine/BasicShapes/Cube.Cube", obs["location"], obs["scale"]))
@@ -505,8 +570,23 @@ def build_arena_geometry_plan(
             ]
         )
 
-    ops.append({"toolset_name": _ASSET, "tool_name": "save_assets", "arguments": {"asset_paths": [validated["level"]]}})
-    posts.append([{"toolset_name": _ASSET, "tool_name": "is_dirty", "arguments": {"asset_path": validated["level"]}, "expected": False}])
+    ops.append(
+        {
+            "toolset_name": _ASSET,
+            "tool_name": "save_assets",
+            "arguments": {"asset_paths": [validated["level"]]},
+        }
+    )
+    posts.append(
+        [
+            {
+                "toolset_name": _ASSET,
+                "tool_name": "is_dirty",
+                "arguments": {"asset_path": validated["level"]},
+                "expected": False,
+            }
+        ]
+    )
     return {
         "version": 2,
         "project": project,
@@ -559,8 +639,16 @@ def sentinel_game_spec(folder: str = "/Game/SentinelGame/") -> dict[str, Any]:
             "bounds": {"width": 2400.0, "depth": 2400.0, "wall_height": 300.0},
             "player_start": {"x": -750.0, "y": 0.0, "z": 120.0},
             "obstacles": [
-                {"label": "Arena_Obstacle_North", "location": {"x": -100.0, "y": 320.0, "z": 100.0}, "scale": {"x": 2.0, "y": 2.0, "z": 2.0}},
-                {"label": "Arena_Obstacle_South", "location": {"x": 150.0, "y": -320.0, "z": 100.0}, "scale": {"x": 2.0, "y": 2.0, "z": 2.0}},
+                {
+                    "label": "Arena_Obstacle_North",
+                    "location": {"x": -100.0, "y": 320.0, "z": 100.0},
+                    "scale": {"x": 2.0, "y": 2.0, "z": 2.0},
+                },
+                {
+                    "label": "Arena_Obstacle_South",
+                    "location": {"x": 150.0, "y": -320.0, "z": 100.0},
+                    "scale": {"x": 2.0, "y": 2.0, "z": 2.0},
+                },
             ],
             "hazard_zone": {
                 "label": "Sentinel_HazardZone",
@@ -588,11 +676,41 @@ def sentinel_game_spec(folder: str = "/Game/SentinelGame/") -> dict[str, Any]:
             "widgets": [
                 {"name": "RootCanvas", "widget_class": "/Script/UMG.CanvasPanel"},
                 {"name": "HUDBox", "widget_class": "/Script/UMG.VerticalBox", "parent": "RootCanvas"},
-                {"name": "HealthText", "widget_class": "/Script/UMG.TextBlock", "parent": "HUDBox", "is_variable": True, "initial_text": "HP: 100 / 100"},
-                {"name": "CoresText", "widget_class": "/Script/UMG.TextBlock", "parent": "HUDBox", "is_variable": True, "initial_text": "Cores: 0 / 3"},
-                {"name": "ObjectiveText", "widget_class": "/Script/UMG.TextBlock", "parent": "HUDBox", "is_variable": True, "initial_text": "Objective: Collect 3 Energy Cores"},
-                {"name": "StateText", "widget_class": "/Script/UMG.TextBlock", "parent": "HUDBox", "is_variable": True, "initial_text": "STATE: PLAYING"},
-                {"name": "PromptText", "widget_class": "/Script/UMG.TextBlock", "parent": "HUDBox", "is_variable": True, "initial_text": "WASD Move | Shift Sprint | Space Jump | E Interact | R Restart"},
+                {
+                    "name": "HealthText",
+                    "widget_class": "/Script/UMG.TextBlock",
+                    "parent": "HUDBox",
+                    "is_variable": True,
+                    "initial_text": "HP: 100 / 100",
+                },
+                {
+                    "name": "CoresText",
+                    "widget_class": "/Script/UMG.TextBlock",
+                    "parent": "HUDBox",
+                    "is_variable": True,
+                    "initial_text": "Cores: 0 / 3",
+                },
+                {
+                    "name": "ObjectiveText",
+                    "widget_class": "/Script/UMG.TextBlock",
+                    "parent": "HUDBox",
+                    "is_variable": True,
+                    "initial_text": "Objective: Collect 3 Energy Cores",
+                },
+                {
+                    "name": "StateText",
+                    "widget_class": "/Script/UMG.TextBlock",
+                    "parent": "HUDBox",
+                    "is_variable": True,
+                    "initial_text": "STATE: PLAYING",
+                },
+                {
+                    "name": "PromptText",
+                    "widget_class": "/Script/UMG.TextBlock",
+                    "parent": "HUDBox",
+                    "is_variable": True,
+                    "initial_text": "WASD Move | Shift Sprint | Space Jump | E Interact | R Restart",
+                },
             ],
         },
         "state_machine": {

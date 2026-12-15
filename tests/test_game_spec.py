@@ -45,7 +45,7 @@ def test_game_spec_rejects_missing_controls_duplicate_spawns_and_bad_ui():
 
     bad_unlock = sentinel_game_spec()
     bad_unlock["exit_door"]["unlock_requires_collectibles"] = 5
-    with pytest.raises(GameSpecError, match="unlock"):
+    with pytest.raises(GameSpecError, match="more collectibles"):
         validate_game_spec(bad_unlock)
 
     bad_ui = sentinel_game_spec()
@@ -65,7 +65,8 @@ def test_game_spec_rejects_missing_controls_duplicate_spawns_and_bad_ui():
         validate_game_spec(bad_state)
 
 
-def test_build_ui_and_arena_plans_pass_operator_review_validation(tmp_path):
+def test_build_ui_and_arena_plans_pass_operator_review_validation(tmp_path, monkeypatch):
+    monkeypatch.setenv("UAB_EVIDENCE_DIR", str(tmp_path / "evidence"))
     project = tmp_path / "SentinelGame.uproject"
     project.write_text("{}", encoding="utf-8")
     umap = tmp_path / "Content/SentinelGame/Maps/SentinelArena.umap"
@@ -98,7 +99,7 @@ def test_build_ui_and_arena_plans_pass_operator_review_validation(tmp_path):
         if tn == "GetWorldState"
         else False
     )
-    review = OperatorReview(tmp_path / "review", project, engine, session_id="test")
+    review = OperatorReview(project, engine)
     proposed_ui = review.propose(ui_plan, session=session)
     proposed_arena = review.propose(arena_plan, session=session)
     assert proposed_ui["status"] == "awaiting_review"

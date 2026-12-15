@@ -111,9 +111,10 @@ class Client:
 
     def close(self) -> None:
         """Close the persistent loopback HTTP connection, if open."""
-        if self._conn is not None:
+        conn = getattr(self, "_conn", None)
+        if conn is not None:
             with suppress(OSError):
-                self._conn.close()
+                conn.close()
             self._conn = None
 
     def __del__(self) -> None:

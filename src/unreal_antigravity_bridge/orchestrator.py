@@ -599,19 +599,17 @@ class WorkflowOrchestrator:
     @staticmethod
     def plan_game(
         spec: dict[str, Any],
-        project: Path,
-        engine: Path,
+        project: Path | str,
+        engine: Path | str,
     ) -> dict[str, Any]:
         """Validate a GameSpec and produce dependency-ordered Blueprint specs plus guarded review batches."""
         validated = validate_game_spec(spec)
         deps = validate_game_dependencies(validated)
         bp_specs = build_game_blueprint_specs(validated)
-        arena_plan = build_arena_geometry_plan(
-            validated, project=str(Path(project).resolve()), engine=str(Path(engine).resolve())
-        )
-        ui_plan = build_ui_review_proposal(
-            validated, project=str(Path(project).resolve()), engine=str(Path(engine).resolve())
-        )
+        proj_str = str(Path(project).resolve())
+        eng_str = str(Path(engine).resolve())
+        arena_plan = build_arena_geometry_plan(validated, project=proj_str, engine=eng_str)
+        ui_plan = build_ui_review_proposal(validated, project=proj_str, engine=eng_str)
         return {
             "spec": validated,
             "dependencies": deps,
@@ -620,23 +618,6 @@ class WorkflowOrchestrator:
                 "arena_geometry": arena_plan,
                 "hud_widget": ui_plan,
             },
-        }
-
-    @staticmethod
-    def plan_game(
-        spec: dict[str, Any],
-        project: Path | str,
-        engine: Path | str,
-    ) -> dict[str, Any]:
-        """Validate a structured GameSpec and build bounded Blueprint, UI, and arena proposals."""
-        validated = validate_game_spec(spec)
-        proj_str = str(Path(project).resolve())
-        eng_str = str(Path(engine).resolve())
-        return {
-            "spec": validated,
-            "blueprint_specs": build_game_blueprint_specs(validated),
-            "ui_proposal": build_ui_review_proposal(validated, project=proj_str, engine=eng_str),
-            "arena_proposal": build_arena_geometry_plan(validated, project=proj_str, engine=eng_str),
         }
 
     @classmethod
@@ -669,6 +650,6 @@ class WorkflowOrchestrator:
             "title": plan["spec"]["title"],
             "level": plan["spec"]["level"],
             "blueprints": blueprint_results,
-            "ui_proposal": plan["ui_proposal"],
-            "arena_proposal": plan["arena_proposal"],
+            "ui_proposal": plan["review_plans"]["hud_widget"],
+            "arena_proposal": plan["review_plans"]["arena_geometry"],
         }

@@ -728,9 +728,7 @@ class OperatorReview:
             or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", spawn["name"])
             or set(material) != {"folder_path", "asset_name", "parent"}
             or material["folder_path"] not in {"/Game/Materials", "/Game/BridgeCertification"}
-            or material["parent"] != {
-                "refPath": "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"
-            }
+            or material["parent"] != {"refPath": "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"}
             or set(color) != {"instance", "name", "value"}
             or color["instance"] != {"refPath": "$result:1"}
             or color["name"] != "Color"
@@ -753,7 +751,9 @@ class OperatorReview:
                 return False
         if session.invoke("AssetTools", "exists", path=package) is not False:
             raise MCPError("Automatic creation requires a new material path")
-        actors = session.invoke("SceneTools", "find_actors", name=spawn["name"], tag="", collision_channels=[])
+        actors = session.invoke(
+            "SceneTools", "find_actors", name=spawn["name"], tag="", collision_channels=[]
+        )
         if actors != []:
             raise MCPError("Automatic creation requires an unused actor name")
         return True
@@ -821,9 +821,7 @@ class OperatorReview:
             self._status(proposal_id, "blocked", error=str(exc) or exc.__class__.__name__)
             raise
 
-    def _verify_after_save(
-        self, session: Any, plan: MutationPlan, journal: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _verify_after_save(self, session: Any, plan: MutationPlan, journal: dict[str, Any]) -> dict[str, Any]:
         """Reload the clean saved level and repeat the plan's readback checks."""
         from unreal_antigravity_bridge.mcp.plan_assertions import verify_assertions
 
@@ -848,7 +846,10 @@ class OperatorReview:
             if not reopened:
                 raise MCPError("A new instance of the saved level was not verified")
             verify_assertions(
-                session, plan.postconditions, journal["results"], plan.level,
+                session,
+                plan.postconditions,
+                journal["results"],
+                plan.level,
                 allowed_assets=plan._created_assets,
             )
         except (MCPError, OSError, ValueError, KeyError) as exc:
