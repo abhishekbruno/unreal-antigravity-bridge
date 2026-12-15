@@ -101,6 +101,61 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(MCPError):
             Client(self.url + "/mcp", timeout=0.5).initialize()
 
+    def test_http11_keepalive_reuses_socket_and_recovers_on_idle_drop(self):
+        ports: list[int] = []
+
+        class KeepAliveHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                ports.append(self.client_address[1])
+                req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                method = req["method"]
+                if method == "notifications/initialized":
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "result": (
+                            {
+                                "protocolVersion": "2025-11-25",
+                                "capabilities": {"tools": {}},
+                                "serverInfo": {"name": "KA-TEST", "version": "1"},
+                            }
+                            if method == "initialize"
+                            else {"tools": [{"name": "ok"}]}
+                        ),
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), KeepAliveHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            client = Client(f"http://127.0.0.1:{srv.server_port}/mcp")
+            client.initialize()
+            client.tools()
+            self.assertGreaterEqual(len(ports), 3)
+            self.assertEqual(len(set(ports)), 1)
+            client._conn.close()
+            client.tools()
+            self.assertGreaterEqual(len(ports), 4)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

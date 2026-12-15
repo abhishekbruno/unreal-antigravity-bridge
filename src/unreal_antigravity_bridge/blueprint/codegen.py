@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from unreal_antigravity_bridge.blueprint.parser import parse_sexpr, tokenize_dsl
-from unreal_antigravity_bridge.blueprint.spec import ordered_chains, validate_spec
+from unreal_antigravity_bridge.blueprint.spec import ordered_chains, validate_blueprint_spec, validate_spec
 
 
 def quote(value: str) -> str:
@@ -75,3 +75,48 @@ def generate_dsl(spec: dict[str, Any]) -> str:
     if len(trees) != len(chains):
         raise ValueError("Generated AST mismatch")
     return code
+
+
+def generate_program_dsl(
+    spec: dict[str, Any],
+    *,
+    allowed_roots: tuple[str, ...] | None = None,
+) -> dict[str, str]:
+    """Validate v1/v2 Blueprint *spec* and emit deterministic DSL per graph name."""
+    if spec.get("version") != 2 and allowed_roots is None:
+        return {"EventGraph": generate_dsl(spec)}
+
+    validated = validate_blueprint_spec(spec, allowed_roots=allowed_roots)
+    graphs_out: dict[str, str] = {}
+
+    for fn in validated.get("functions", []):
+        code = fn["dsl"].rstrip() + "\n"
+        if len(code.encode("utf8")) > 262144:
+            raise ValueError(f"Function DSL size exceeds bound: {fn['name']}")
+        parse_sexpr(tokenize_dsl(code, strict=True), strict=True)
+        graphs_out[fn["name"]] = code
+
+    for graph in validated.get("graphs", []):
+        if graph.get("dsl") is not None:
+            code = graph["dsl"].rstrip() + "\n"
+        else:
+            linear = {
+                "name": "BP_TmpLinear",
+                "parent_class": "/Script/Engine.Actor",
+                "asset_path": "/Game/AntigravityBridgeTests/Blueprints/BP_TmpLinear",
+                "variables": [],
+                "graphs": [
+                    {
+                        "name": "EventGraph",
+                        "nodes": graph["nodes"],
+                        "connections": graph["connections"],
+                    }
+                ],
+            }
+            code = generate_dsl(linear)
+        if len(code.encode("utf8")) > 262144:
+            raise ValueError(f"Graph DSL size exceeds bound: {graph['name']}")
+        parse_sexpr(tokenize_dsl(code, strict=True), strict=True)
+        graphs_out[graph["name"]] = code
+
+    return graphs_out

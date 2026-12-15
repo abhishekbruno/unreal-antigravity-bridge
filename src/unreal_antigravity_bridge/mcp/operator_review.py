@@ -39,6 +39,7 @@ REVIEW_TOOL_ARG_KEY: dict[str, str | None] = {
     "reconcile_scene_plan": "proposal_id",
     "get_scene_proposal": "proposal_id",
     "review_scene_plan": "proposal_id",
+    "run_pie_check": "__pie__",
 }
 
 REVIEW_TOOLS = [
@@ -173,6 +174,21 @@ REVIEW_TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "run_pie_check",
+        "description": (
+            "Execute a bounded Play-In-Editor runtime verification session and capture logs and "
+            "gameplay signals safely; stops PIE before returning."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "duration": {"type": "integer", "minimum": 1, "maximum": 30},
+                "expected_signals": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -269,7 +285,21 @@ class OperatorReview:
             lines.append(f"  [{index}/{len(plan.operations)}] {short_toolset}.{op['tool_name']}")
             args = op["arguments"]
             summary_parts: list[str] = []
-            for key in ("name", "asset_path", "actor_type", "label", "asset_paths"):
+            for key in (
+                "name",
+                "asset_name",
+                "assetName",
+                "folder_path",
+                "folderPath",
+                "asset_path",
+                "actor_type",
+                "asset_type",
+                "parentClass",
+                "label",
+                "graph_name",
+                "sectionName",
+                "asset_paths",
+            ):
                 if key in args:
                     summary_parts.append(f"{key}={args[key]!r}")
             if "xform" in args:
@@ -873,10 +903,8 @@ class OperatorReview:
             if start_idx == 0:
                 if self._clean_world(session, plan) != approved_world:
                     raise MCPError("Editor/world changed before approved execution; execution refused")
-            else:
-                session.verify_identity(self.project, self.engine)
-                if lifecycle(inspect_world(session, plan.level)) != approved_world:
-                    raise MCPError("Editor/world changed after prior step; execution refused")
+            elif lifecycle(plan._world(session, journal)) != approved_world:
+                raise MCPError("Editor/world changed after prior step; execution refused")
 
             results = []
             steps = []
@@ -970,3 +998,33 @@ class OperatorReview:
         if approval.get("status") != "approved":
             return approval
         return self.execute_approved(proposal_id, session)
+
+    def run_pie_check(
+        self,
+        session: Any,
+        *,
+        duration: int = 5,
+        expected_signals: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Run a bounded PIE check and collect gameplay logs without leaving PIE running."""
+        if isinstance(duration, bool) or type(duration) is not int or not 1 <= duration <= 30:
+            raise MCPError("PIE verification duration must be an integer between 1 and 30 seconds")
+        session.verify_identity(self.project, self.engine)
+        if session.invoke("EditorAppToolset", "IsPIERunning") is not False:
+            raise MCPError("Play-In-Editor is already running or its state is unknown")
+        from unreal_antigravity_bridge.automation.playtest import run_playtest
+
+        report = run_playtest(
+            self.project,
+            endpoint=session.client.endpoint,
+            duration=duration,
+            engine=self.engine,
+        )
+        matched_signals: list[str] = []
+        if expected_signals:
+            events = "\n".join(report.get("log_telemetry", {}).get("gameplay_events", []))
+            entries = "\n".join(report.get("log_telemetry", {}).get("entries", []))
+            combined = events + "\n" + entries
+            matched_signals = [sig for sig in expected_signals if sig in combined]
+        report["matched_expected_signals"] = matched_signals
+        return report

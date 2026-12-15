@@ -434,9 +434,10 @@ def build_project_index(
     engine_path: Path,
     db_path: str | Path = "data/project_index.sqlite",
     asset_limit: int = 150,
-    actor_limit: int = 100,
+    actor_limit: int = 40,
     blueprint_limit: int = 30,
     incremental: bool = True,
+    include_component_classes: bool = False,
 ) -> dict[str, Any]:
     """Read-only scan of an active Unreal project into SQLite + FTS5."""
     db = ProjectIndexDB(db_path=db_path)
@@ -612,15 +613,16 @@ def build_project_index(
                 if isinstance(comps, list):
                     for c_ref in comps:
                         c_cls = "Component"
-                        try:
-                            c_info = session.invoke("ObjectTools", "get_class", instance=c_ref)
-                            c_cls = (
-                                c_info.get("refPath", "").split(".")[-1]
-                                if isinstance(c_info, dict)
-                                else str(c_info)
-                            )
-                        except (MCPError, OSError, ValueError):
-                            pass
+                        if include_component_classes:
+                            try:
+                                c_info = session.invoke("ObjectTools", "get_class", instance=c_ref)
+                                c_cls = (
+                                    c_info.get("refPath", "").split(".")[-1]
+                                    if isinstance(c_info, dict)
+                                    else str(c_info)
+                                )
+                            except (MCPError, OSError, ValueError):
+                                pass
                         components.append({"refPath": c_ref.get("refPath", ""), "class": c_cls})
             except (MCPError, OSError, ValueError):
                 pass

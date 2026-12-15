@@ -117,3 +117,41 @@ def test_reinstall_preserves_custom_variables_and_siblings(tmp_path):
     before = path.read_bytes()
     merge_antigravity_mcp(tmp_path, 8234)
     assert path.read_bytes() == before
+
+
+def test_windows_plugin_lock_detection_blocks_unsafe_overwrite_and_verifies_parity(tmp_path):
+    from unreal_antigravity_bridge.project.install import (
+        detect_plugin_file_locks,
+        install_plugin_files,
+        safe_update_plugin,
+        verify_plugin_parity,
+    )
+
+    bundle = Path(__file__).resolve().parents[1]
+    staged = install_plugin_files(tmp_path / "Proj", 8234, bundle)
+    locked_rows = [
+        {
+            "ProcessId": 4321,
+            "Name": "python.exe",
+            "ExecutablePath": r"C:\Python312\python.exe",
+            "CommandLine": f'python "{staged / "scripts/inspection_gateway.py"}" --project x',
+        }
+    ]
+    locks = detect_plugin_file_locks(staged, process_rows=locked_rows)
+    assert len(locks) == 1
+    assert locks[0]["pid"] == 4321
+
+    blocked = safe_update_plugin(bundle, staged, process_rows=locked_rows)
+    assert blocked["status"] == "blocked_by_lock"
+    assert blocked["remediation"]
+
+    # After locks release, tamper with one file and verify safe_update_plugin restores 100% parity
+    (staged / "plugin.json").write_text('{"name":"stale"}', encoding="utf-8")
+    stale_parity = verify_plugin_parity(bundle, staged)
+    assert stale_parity["in_sync"] is False
+    assert "plugin.json" in stale_parity["mismatched"]
+
+    updated = safe_update_plugin(bundle, staged, process_rows=[])
+    assert updated["status"] == "updated"
+    assert updated["parity"]["in_sync"] is True
+    assert verify_plugin_parity(bundle, staged)["in_sync"] is True

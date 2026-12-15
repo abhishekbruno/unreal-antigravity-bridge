@@ -58,3 +58,24 @@ Use this compact format:
 Summarize repeated downstream messages under the first causal error. Separate
 warnings from failures. When all requested steps pass, report SUCCESS with the
 verified output paths and a short verification summary.
+
+## Opened workspace is the project boundary
+
+Before launching Unreal or calling any project tool, identify the folder
+explicitly opened as the active Antigravity workspace. Use that folder as the
+only project boundary. Resolve canonical paths, including Windows junctions
+and symlinks. The selected .uproject and every generated file, asset, report,
+or script must be inside that boundary. The Unreal installation and installed
+bridge may be read or run as dependencies.
+
+Discover .uproject files only inside the opened folder. If none exists, report
+the opened path and stop before launching Unreal or writing files. Create a
+project there only if the user explicitly asks for project creation. If
+multiple projects exist and no in-folder target is selected, ask which one.
+
+Treat cached bindings, past conversations and running editor instances as
+untrusted for project selection. If the configured gateway or connected editor
+points to a project outside the opened folder, do not use it. Use the supported
+project binding workflow for the in-folder project or report the mismatch and
+stop. Do not fall back to any previously used project. If the workspace root
+cannot be established, ask for it instead of guessing.

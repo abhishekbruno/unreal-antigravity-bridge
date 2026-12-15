@@ -17,6 +17,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from unreal_antigravity_bridge.blueprint.spec import SpecError, validate_dsl_ast
 from unreal_antigravity_bridge.errors import MCPError
 from unreal_antigravity_bridge.locking import AssetLock
 from unreal_antigravity_bridge.mcp.client import content, verify_project
@@ -28,7 +29,11 @@ SCENE = "editor_toolset.toolsets.scene.SceneTools"
 ACTOR = "editor_toolset.toolsets.actor.ActorTools"
 ASSET = "editor_toolset.toolsets.asset.AssetTools"
 OBJECT = "editor_toolset.toolsets.object.ObjectTools"
+MATERIAL = "editor_toolset.toolsets.material.MaterialTools"
 MATERIAL_INSTANCE = "editor_toolset.toolsets.material_instance.MaterialInstanceTools"
+BLUEPRINT = "editor_toolset.toolsets.blueprint.BlueprintTools"
+UMG = "UMGToolSet.UMGToolSet"
+CONFIG = "ConfigSettingsToolset.ConfigSettingsToolset"
 CAPABILITIES = {
     (SCENE, "add_to_scene_from_asset"),
     (SCENE, "add_to_scene_from_class"),
@@ -36,13 +41,61 @@ CAPABILITIES = {
     (ACTOR, "set_label"),
     (ACTOR, "add_tag"),
     (ACTOR, "look_at"),
+    (ACTOR, "add_component"),
+    (ACTOR, "set_parent_component"),
     (OBJECT, "set_properties"),
+    (MATERIAL, "create_material"),
+    (MATERIAL, "add_expression"),
+    (MATERIAL, "connect_expressions"),
+    (MATERIAL, "connect_to_output"),
+    (MATERIAL, "layout_expressions"),
+    (MATERIAL, "recompile"),
     (MATERIAL_INSTANCE, "create"),
     (MATERIAL_INSTANCE, "set_vector_parameter"),
     (MATERIAL_INSTANCE, "set_scalar_parameter"),
+    (MATERIAL_INSTANCE, "set_parent"),
+    (MATERIAL_INSTANCE, "set_parameter_override"),
+    (BLUEPRINT, "create"),
+    (BLUEPRINT, "get_graph"),
+    (BLUEPRINT, "add_function_graph"),
+    (BLUEPRINT, "add_function_param"),
+    (BLUEPRINT, "add_object_function_param"),
+    (BLUEPRINT, "add_struct_function_param"),
+    (BLUEPRINT, "add_event"),
+    (BLUEPRINT, "add_event_dispatcher"),
+    (BLUEPRINT, "add_component_bound_event"),
+    (BLUEPRINT, "add_variable"),
+    (BLUEPRINT, "add_object_variable"),
+    (BLUEPRINT, "add_struct_variable"),
+    (BLUEPRINT, "set_variable_instance_editable"),
+    (BLUEPRINT, "set_variable_category"),
+    (BLUEPRINT, "get_default_object"),
+    (BLUEPRINT, "write_graph_dsl"),
+    (BLUEPRINT, "delete_node"),
+    (BLUEPRINT, "arrange_nodes"),
+    (BLUEPRINT, "compile_blueprint"),
+    (UMG, "CreateWidgetBlueprint"),
+    (UMG, "AddWidget"),
+    (UMG, "ToggleWidgetAsVariable"),
+    (UMG, "RenameWidget"),
+    (UMG, "BindToEventProperty"),
+    (UMG, "CompileWidgetBlueprint"),
+    (CONFIG, "SetSectionProperties"),
+    (CONFIG, "SaveSection"),
     (ASSET, "save_assets"),
 }
 _RESULT_REF_RE = re.compile(r"\$result:(\d+)(?:\.([A-Za-z0-9_]+))?")
+_ASSET_CREATORS = {
+    (MATERIAL_INSTANCE, "create"): ("folder_path", "asset_name"),
+    (MATERIAL, "create_material"): ("folder_path", "asset_name"),
+    (BLUEPRINT, "create"): ("folder_path", "asset_name"),
+    (UMG, "CreateWidgetBlueprint"): ("folderPath", "assetName"),
+}
+_PROTECTED_ASSET_PREFIXES = ("/Engine/", "/Script/", "/Temp/", "/Game/User/")
+_ALLOWED_CONFIG_SECTIONS = {
+    "Maps": {"editorStartupMap", "gameDefaultMap", "gameInstanceClass", "globalDefaultGameMode"},
+    "InputSettings": {"actionMappings", "axisMappings"},
+}
 
 
 def canonical(value: Any) -> str:
@@ -85,14 +138,28 @@ class MutationPlan:
             raise MCPError("Plan must contain 1 to 100 exact operations")
         self._created_asset_steps: dict[str, int] = {}
         self._created_assets: set[str] = set()
+        raw_approved_existing = data.get("approved_existing_assets") or []
+        if not isinstance(raw_approved_existing, list):
+            raise MCPError("approved_existing_assets must be a list")
+        self.approved_existing_assets: set[str] = set()
+        for item in raw_approved_existing:
+            if (
+                not isinstance(item, str)
+                or not re.fullmatch(r"/Game(?:/[A-Za-z0-9_]+)+", item)
+                or any(item.startswith(p) for p in _PROTECTED_ASSET_PREFIXES)
+                or ".." in item
+            ):
+                raise MCPError("Invalid approved existing asset path")
+            self.approved_existing_assets.add(item)
         for op_index, operation in enumerate(self.operations):
             self._validate_operation(operation, op_index)
+        allowed_scope = self._created_assets | self.approved_existing_assets
         self.postconditions = (
             validate_assertions(
                 data.get("postconditions"),
                 len(self.operations),
                 self.level,
-                allowed_assets=self._created_assets,
+                allowed_assets=allowed_scope,
             )
             if data["version"] == 2
             else None
@@ -112,9 +179,16 @@ class MutationPlan:
             if int(alias[1]) >= op_index:
                 raise MCPError("Operation cannot reference its own or future result")
             return
-        if allow_created_asset and any(
-            (ref == asset or ref.startswith(asset + ".")) and step < op_index
-            for asset, step in self._created_asset_steps.items()
+        if allow_created_asset and (
+            any(
+                (ref == asset or ref.startswith(asset + ".") or ref.startswith(asset + ":"))
+                and step < op_index
+                for asset, step in self._created_asset_steps.items()
+            )
+            or any(
+                ref == asset or ref.startswith(asset + ".") or ref.startswith(asset + ":")
+                for asset in self.approved_existing_assets
+            )
         ):
             return
         prefix = self.level + "." + self.level.rsplit("/", 1)[-1] + ":PersistentLevel."
@@ -145,7 +219,15 @@ class MutationPlan:
         args = op["arguments"]
         canonical(args)  # Reject non-finite values before approval is used.
         if capability[0] == SCENE and args.get("parent") is not None:
-            raise MCPError("Parented spawns are not supported by single-level scene authorization")
+            parent_ref = args.get("parent")
+            if (
+                not isinstance(parent_ref, dict)
+                or set(parent_ref) != {"refPath"}
+                or not isinstance(parent_ref["refPath"], str)
+                or not _RESULT_REF_RE.fullmatch(parent_ref["refPath"])
+                or int(_RESULT_REF_RE.fullmatch(parent_ref["refPath"])[1]) >= op_index
+            ):
+                raise MCPError("Parented spawns are not supported by single-level scene authorization")
         if capability == (ASSET, "save_assets"):
             paths = args.get("asset_paths")
             if (
@@ -156,6 +238,7 @@ class MutationPlan:
                     not isinstance(item, str)
                     or (
                         item != self.level
+                        and item not in self.approved_existing_assets
                         and not (
                             item in self._created_asset_steps and self._created_asset_steps[item] < op_index
                         )
@@ -164,43 +247,93 @@ class MutationPlan:
                 )
             ):
                 raise MCPError("Only the approved level or plan-created assets may be saved")
-        elif capability == (MATERIAL_INSTANCE, "create"):
-            folder_path = args.get("folder_path")
-            asset_name = args.get("asset_name")
-            parent = args.get("parent")
+        elif capability in _ASSET_CREATORS:
+            folder_key, name_key = _ASSET_CREATORS[capability]
+            folder_path = args.get(folder_key)
+            asset_name = args.get(name_key)
             if (
                 not isinstance(folder_path, str)
                 or not re.fullmatch(r"/Game(?:/[A-Za-z0-9_]+)*", folder_path)
+                or any(folder_path.startswith(p) for p in _PROTECTED_ASSET_PREFIXES)
                 or not isinstance(asset_name, str)
                 or not re.fullmatch(r"[A-Za-z0-9_]+", asset_name)
-                or not isinstance(parent, dict)
-                or set(parent) != {"refPath"}
             ):
-                raise MCPError(
-                    "Material instance creation requires safe /Game/ folder, asset name, and parent"
-                )
-            parent_ref = parent["refPath"]
-            if not isinstance(parent_ref, str) or any(x in parent_ref for x in ("..", "\\", "\x00")):
-                raise MCPError("Invalid parent material reference")
-            alias = _RESULT_REF_RE.fullmatch(parent_ref)
-            if alias:
-                if int(alias[1]) >= op_index:
-                    raise MCPError("Parent material cannot reference a future operation")
-            elif not parent_ref.startswith(("/Game/", "/Engine/")):
-                raise MCPError("Parent material reference must use /Game/ or /Engine/")
+                raise MCPError("Asset creation requires a safe /Game/ folder and valid asset name")
+            for ref_key in ("parent", "asset_type", "parentClass"):
+                if ref_key in args and args[ref_key] is not None:
+                    ref_obj = args[ref_key]
+                    if not isinstance(ref_obj, dict) or set(ref_obj) != {"refPath"}:
+                        raise MCPError(f"Invalid {ref_key} reference")
+                    ref_val = ref_obj["refPath"]
+                    if not isinstance(ref_val, str) or any(x in ref_val for x in ("..", "\\", "\x00")):
+                        raise MCPError(f"Unsafe {ref_key} reference")
+                    alias = _RESULT_REF_RE.fullmatch(ref_val)
+                    if alias:
+                        if int(alias[1]) >= op_index:
+                            raise MCPError(f"{ref_key} cannot reference a future operation")
+                    elif not ref_val.startswith(("/Game/", "/Engine/", "/Script/")):
+                        raise MCPError(f"{ref_key} must use /Game/, /Engine/, or /Script/")
             created = f"{folder_path}/{asset_name}"
             self._created_asset_steps.setdefault(created, op_index)
             self._created_assets.add(created)
-        elif capability[0] in {ACTOR, OBJECT, MATERIAL_INSTANCE}:
-            key = "actor" if capability[0] == ACTOR else "instance"
-            target = args.get(key)
-            if not isinstance(target, dict) or set(target) != {"refPath"}:
-                raise MCPError("Mutation requires an explicit task-level object")
-            self._validate_ref_string(
-                target["refPath"],
-                op_index,
-                allow_created_asset=capability[0] == MATERIAL_INSTANCE,
-            )
+        elif capability[0] == CONFIG:
+            if (
+                args.get("containerName") != "Project"
+                or args.get("categoryName") not in {"Project", "Engine"}
+                or args.get("sectionName") not in _ALLOWED_CONFIG_SECTIONS
+            ):
+                raise MCPError("Configuration modification outside approved sections is forbidden")
+            if capability[1] == "SetSectionProperties":
+                try:
+                    cfg_props = json.loads(args.get("propertiesJson", ""))
+                except (TypeError, ValueError) as exc:
+                    raise MCPError("Invalid ConfigSettings propertiesJson") from exc
+                allowed_keys = _ALLOWED_CONFIG_SECTIONS[args["sectionName"]]
+                if not isinstance(cfg_props, dict) or not set(cfg_props) <= allowed_keys:
+                    raise MCPError("Config property outside approved allowlist")
+        elif capability[0] in {ACTOR, OBJECT, MATERIAL, MATERIAL_INSTANCE, BLUEPRINT, UMG}:
+            target_keys = [
+                k
+                for k in (
+                    "actor",
+                    "owner",
+                    "component",
+                    "instance",
+                    "blueprint",
+                    "widgetBlueprint",
+                    "graph",
+                    "material",
+                    "material_or_function",
+                    "from_expression",
+                    "to_expression",
+                    "expression",
+                    "node",
+                    "nodes",
+                    "widget",
+                )
+                if k in args and args[k] is not None
+            ]
+            if not target_keys:
+                raise MCPError("Mutation requires an explicit task-scoped target")
+            allow_asset = capability[0] in {MATERIAL, MATERIAL_INSTANCE, BLUEPRINT, UMG, OBJECT, ACTOR}
+            for tk in target_keys:
+                val = args[tk]
+                if tk == "nodes":
+                    if not isinstance(val, list) or not val:
+                        raise MCPError("nodes list must be non-empty")
+                    for item in val:
+                        if not isinstance(item, dict) or set(item) != {"refPath"}:
+                            raise MCPError("Each node entry requires refPath")
+                        self._validate_ref_string(item["refPath"], op_index, allow_created_asset=True)
+                else:
+                    if not isinstance(val, dict) or set(val) != {"refPath"}:
+                        raise MCPError("Mutation requires an explicit task-level object")
+                    self._validate_ref_string(val["refPath"], op_index, allow_created_asset=allow_asset)
+            if capability == (BLUEPRINT, "write_graph_dsl"):
+                try:
+                    validate_dsl_ast(args.get("code"), "operation.arguments.code")
+                except SpecError as exc:
+                    raise MCPError(str(exc)) from exc
             if (
                 capability == (OBJECT, "set_properties")
                 and isinstance(args.get("values"), str)
@@ -241,13 +374,24 @@ class MutationPlan:
         if not isinstance(references, list) or not 0 <= ref_index < len(references):
             raise MCPError("Approved result reference is unavailable")
         resolved = references[ref_index]
-        path = resolved.get("refPath") if isinstance(resolved, dict) else None
+        if (
+            suffix
+            and isinstance(resolved, dict)
+            and isinstance(resolved.get(suffix), dict)
+            and isinstance(resolved[suffix].get("refPath"), str)
+        ):
+            path = resolved[suffix]["refPath"]
+            suffix = None
+        else:
+            path = resolved.get("refPath") if isinstance(resolved, dict) else None
         if not isinstance(path, str) or any(x in path for x in ("..", "\\", "\x00")):
             raise MCPError("Returned object reference is invalid")
         prefix = self.level + "." + self.level.rsplit("/", 1)[-1] + ":PersistentLevel."
+        allowed_assets = self._created_assets | self.approved_existing_assets
         in_level = path.startswith(prefix)
         in_created_assets = any(
-            path == asset or path.startswith(asset + ".") for asset in self._created_assets
+            path == asset or path.startswith(asset + ".") or path.startswith(asset + ":")
+            for asset in allowed_assets
         )
         if not in_level and not in_created_assets:
             raise MCPError("Returned object is outside the approved plan scope")
@@ -265,10 +409,37 @@ class MutationPlan:
     def _resolve_operation_refs(self, operation: dict[str, Any], references: list[Any]) -> dict[str, Any]:
         dispatched = deepcopy(operation)
         args = dispatched["arguments"]
-        for key in ("actor", "instance", "parent"):
+        for key in (
+            "actor",
+            "owner",
+            "component",
+            "parent",
+            "instance",
+            "blueprint",
+            "widgetBlueprint",
+            "graph",
+            "material",
+            "material_or_function",
+            "from_expression",
+            "to_expression",
+            "expression",
+            "node",
+            "widget",
+            "parentWidget",
+            "newParent",
+            "object_class",
+        ):
             ref = args.get(key)
             if isinstance(ref, dict) and isinstance(ref.get("refPath"), str) and "$result:" in ref["refPath"]:
                 ref["refPath"] = self._resolve_ref_alias(ref["refPath"], references)
+        if isinstance(args.get("nodes"), list):
+            for item in args["nodes"]:
+                if (
+                    isinstance(item, dict)
+                    and isinstance(item.get("refPath"), str)
+                    and "$result:" in item["refPath"]
+                ):
+                    item["refPath"] = self._resolve_ref_alias(item["refPath"], references)
         if (
             dispatched["toolset_name"] == OBJECT
             and dispatched["tool_name"] == "set_properties"
@@ -281,19 +452,20 @@ class MutationPlan:
 
     def _world(self, session: Any, state: dict[str, Any]) -> dict[str, Any]:
         session.verify_identity(self.project, self.engine)
-        # Only returned, prior creations qualify, never future plan targets.
+        # Only returned, prior creations (or explicitly approved existing assets) qualify.
         references = state.get("results", [])
         index = state.get("next", 0)
-        allowed = frozenset(
-            asset
-            for asset, step in self._created_asset_steps.items()
-            if type(index) is int
-            and isinstance(references, list)
-            and step < index
-            and step < len(references)
-            and references[step] == {"refPath": asset + "." + asset.rsplit("/", 1)[-1]}
-        )
-        world = inspect_world(session, self.level, allowed_dirty_assets=allowed)
+        allowed = set(self.approved_existing_assets)
+        for asset, step in self._created_asset_steps.items():
+            if (
+                type(index) is int
+                and isinstance(references, list)
+                and step < index
+                and step < len(references)
+                and references[step] == {"refPath": asset + "." + asset.rsplit("/", 1)[-1]}
+            ):
+                allowed.add(asset)
+        world = inspect_world(session, self.level, allowed_dirty_assets=frozenset(allowed))
         if self.approved_world is not None and self.approved_world != lifecycle(world):
             raise MCPError("Editor/world differs from the human-reviewed approval")
         if state.get("world") is not None and state["world"] != lifecycle(world):
@@ -323,7 +495,7 @@ class MutationPlan:
                 self.postconditions[:index],
                 state.get("results"),
                 self.level,
-                allowed_assets=self._created_assets,
+                allowed_assets=self._created_assets | self.approved_existing_assets,
             )
             self._world(session, state)
             state.update(
@@ -366,18 +538,20 @@ class MutationPlan:
                     self.postconditions[:index],
                     state.get("results"),
                     self.level,
-                    allowed_assets=self._created_assets,
+                    allowed_assets=self._created_assets | self.approved_existing_assets,
                 )
                 self._world(session, state)
             dispatched = self._resolve_operation_refs(operation, references)
             state["world"] = lifecycle(world)
             _, schema = session.tool(dispatched["toolset_name"], dispatched["tool_name"])
             validate_inputs(schema["inputSchema"], dispatched["arguments"])
-            if (dispatched["toolset_name"], dispatched["tool_name"]) == (MATERIAL_INSTANCE, "create"):
+            cap = (dispatched["toolset_name"], dispatched["tool_name"])
+            if cap in _ASSET_CREATORS:
                 args = dispatched["arguments"]
-                asset = f"{args['folder_path']}/{args['asset_name']}"
+                fkey, nkey = _ASSET_CREATORS[cap]
+                asset = f"{args[fkey]}/{args[nkey]}"
                 if session.invoke("AssetTools", "exists", path=asset) is not False:
-                    raise MCPError("Material creation requires a proven absent asset")
+                    raise MCPError("Asset creation requires a proven absent asset")
             if index == 0:
                 if world["dirtyPackages"]:
                     raise MCPError("Approved level must be clean before snapshot")
@@ -397,6 +571,18 @@ class MutationPlan:
                     shutil.copyfileobj(source, target)
                     target.flush()
                     os.fsync(target.fileno())
+                for approved_asset in sorted(self.approved_existing_assets):
+                    uasset = (
+                        self.project.parent / "Content" / (approved_asset.removeprefix("/Game/") + ".uasset")
+                    ).resolve()
+                    if uasset.is_relative_to(self.project.parent) and uasset.is_file():
+                        asset_snap = self.directory / (
+                            f"{self.digest}.{hashlib.sha256(approved_asset.encode()).hexdigest()[:12]}.uasset.snapshot"
+                        )
+                        with uasset.open("rb") as source, asset_snap.open("xb") as target:
+                            shutil.copyfileobj(source, target)
+                            target.flush()
+                            os.fsync(target.fileno())
             state["status"] = "dispatched"
             self._record(state)
             result = session.client.call("call_tool", dispatched)
@@ -404,7 +590,16 @@ class MutationPlan:
             if isinstance(returned, dict) and "returnValue" in returned:
                 returned = returned["returnValue"]
             references.append(
-                returned if isinstance(returned, dict) and set(returned) == {"refPath"} else None
+                returned
+                if isinstance(returned, dict)
+                and (
+                    set(returned) == {"refPath"}
+                    or "widget" in returned
+                    or "slot" in returned
+                    or "Widget" in returned
+                    or "Slot" in returned
+                )
+                else None
             )
             # Do not equate a successful transport with verified scene state.
             state.update(next=index + 1, status="requires_reconciliation", last_result="returned_unverified")

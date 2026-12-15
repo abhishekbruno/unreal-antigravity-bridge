@@ -31,10 +31,15 @@ READ_TOOLS = {
         "get_actor_transform",
         "get_actor_bounds",
         "get_components",
+        "get_tags",
+        "has_tag",
+        "get_root_component",
+        "get_parent_component",
     },
     "editor_toolset.toolsets.asset.AssetTools": {
         "exists",
         "is_dirty",
+        "find_assets",
         "get_asset_class",
         "get_dependencies",
         "get_referencers",
@@ -44,8 +49,26 @@ READ_TOOLS = {
         "list_graphs",
         "list_variables",
         "list_functions",
+        "list_events",
+        "list_event_dispatchers",
+        "list_component_events",
+        "get_parent",
+        "get_default_object",
         "get_graph",
+        "get_graph_dsl_docs",
+        "find_nodes",
+        "get_node_infos",
+        "get_connected_subgraph",
         "read_graph_dsl",
+    },
+    "UMGToolSet.UMGToolSet": {
+        "GetWidgets",
+        "GetNamedSlots",
+        "ListWidgetBlueprints",
+        "ListWidgetClasses",
+        "GetWidgetClassInfo",
+        "GetWidgetDescription",
+        "GetWidgetTreeDepth",
     },
     "editor_toolset.toolsets.material.MaterialTools": {"get_expressions", "list_parameter_groups"},
     "editor_toolset.toolsets.material_instance.MaterialInstanceTools": {
@@ -128,6 +151,12 @@ class InspectionGateway:
             return self.operator_review.inspect(arguments["proposal_id"])
         if name == "review_scene_plan":
             return self.operator_review.review_and_execute(arguments["proposal_id"], self.session)
+        if name == "run_pie_check":
+            return self.operator_review.run_pie_check(
+                self.session,
+                duration=arguments.get("duration", 5),
+                expected_signals=arguments.get("expected_signals"),
+            )
         raise MCPError("Unsupported operator review tool")
 
     def handle(self, message: Any) -> dict[str, Any] | None:
@@ -203,6 +232,18 @@ class InspectionGateway:
                     elif expected_key == "__startup__":
                         valid_args = set(arguments) == {"level_path"} and isinstance(
                             arguments.get("level_path"), str
+                        )
+                    elif expected_key == "__pie__":
+                        dur = arguments.get("duration", 5)
+                        sigs = arguments.get("expected_signals")
+                        valid_args = (
+                            set(arguments) <= {"duration", "expected_signals"}
+                            and isinstance(dur, int)
+                            and not isinstance(dur, bool)
+                            and (
+                                sigs is None
+                                or (isinstance(sigs, list) and all(isinstance(s, str) for s in sigs))
+                            )
                         )
                     else:
                         expected_keys = {expected_key} if expected_key is not None else set()
